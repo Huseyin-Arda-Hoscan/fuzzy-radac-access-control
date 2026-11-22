@@ -1,0 +1,27 @@
+=== sudo conntrack -L (Ilk 15 Satir) ===
+tcp      6 29 TIME_WAIT src=10.10.10.1 dst=10.10.10.134 sport=59431 dport=9999 src=10.10.10.134 dst=10.10.10.1 sport=9999 dport=59431 [ASSURED] mark=0 use=1
+tcp      6 21 TIME_WAIT src=192.168.50.10 dst=192.168.60.20 sport=49613 dport=80 src=192.168.60.20 dst=192.168.50.10 sport=80 dport=49613 [ASSURED] mark=0 use=1
+tcp      6 39 TIME_WAIT src=192.168.50.10 dst=192.168.60.20 sport=36761 dport=80 src=192.168.60.20 dst=192.168.50.10 sport=80 dport=36761 [ASSURED] mark=0 use=1
+tcp      6 299 ESTABLISHED src=10.10.10.1 dst=10.10.10.134 sport=62407 dport=22 src=10.10.10.134 dst=10.10.10.1 sport=22 dport=62407 [ASSURED] mark=0 use=1
+tcp      6 83 TIME_WAIT src=10.10.10.1 dst=10.10.10.134 sport=61421 dport=9999 src=10.10.10.134 dst=10.10.10.1 sport=9999 dport=61421 [ASSURED] mark=0 use=1
+tcp      6 61 TIME_WAIT src=192.168.50.10 dst=192.168.60.20 sport=55601 dport=8080 src=192.168.60.20 dst=192.168.50.10 sport=8080 dport=55601 [ASSURED] mark=0 use=1
+tcp      6 28 TIME_WAIT src=10.10.10.1 dst=10.10.10.134 sport=59428 dport=9999 src=10.10.10.134 dst=10.10.10.1 sport=9999 dport=59428 [ASSURED] mark=0 use=1
+tcp      6 21 TIME_WAIT src=192.168.50.10 dst=192.168.60.20 sport=52175 dport=80 src=192.168.60.20 dst=192.168.50.10 sport=80 dport=52175 [ASSURED] mark=0 use=1
+udp      17 4 src=10.10.10.134 dst=185.125.190.57 sport=35072 dport=123 src=185.125.190.57 dst=10.10.10.134 sport=123 dport=35072 mark=0 use=1
+tcp      6 30 TIME_WAIT src=192.168.50.10 dst=192.168.60.20 sport=55383 dport=80 src=192.168.60.20 dst=192.168.50.10 sport=80 dport=55383 [ASSURED] mark=0 use=1
+tcp      6 85 TIME_WAIT src=10.10.10.1 dst=10.10.10.134 sport=61430 dport=9999 src=10.10.10.134 dst=10.10.10.1 sport=9999 dport=61430 [ASSURED] mark=0 use=1
+tcp      6 68 TIME_WAIT src=10.10.10.1 dst=10.10.10.134 sport=54582 dport=9999 src=10.10.10.134 dst=10.10.10.1 sport=9999 dport=54582 [ASSURED] mark=0 use=1
+tcp      6 75 TIME_WAIT src=10.10.10.1 dst=10.10.10.134 sport=61400 dport=9999 src=10.10.10.134 dst=10.10.10.1 sport=9999 dport=61400 [ASSURED] mark=0 use=1
+tcp      6 54 TIME_WAIT src=10.10.10.1 dst=10.10.10.134 sport=53042 dport=9999 src=10.10.10.134 dst=10.10.10.1 sport=9999 dport=53042 [ASSURED] mark=0 use=1
+tcp      6 21 TIME_WAIT src=192.168.50.10 dst=192.168.60.20 sport=47269 dport=8080 src=192.168.60.20 dst=192.168.50.10 sport=8080 dport=47269 [ASSURED] mark=0 use=1
+
+=== iptables PEP_ENFORCE & conntrack Hook ===
+Chain PEP_ENFORCE (1 references)
+ pkts bytes target     prot opt in     out     source               destination         
+    2    80 REJECT     tcp  --  *      *       192.168.50.10        192.168.60.20        multiport dports 8080,22,9000 reject-with icmp-port-unreachable
+   25  1675 ACCEPT     tcp  --  *      *       192.168.50.10        192.168.60.20        tcp dpt:80 limit: avg 5/sec burst 5
+    0     0 DROP       all  --  *      *       192.168.50.10        192.168.60.20       
+--- MANGLE ---
+Chain FORWARD (policy ACCEPT 0 packets, 0 bytes)
+ pkts bytes target     prot opt in     out     source               destination         
+    8   536 ACCEPT     all  --  *      *       0.0.0.0/0            0.0.0.0/0            ctstate INVALID

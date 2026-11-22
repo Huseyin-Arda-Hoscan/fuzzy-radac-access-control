@@ -18,6 +18,8 @@ venv/
 
 # Yerel sunum oluşturucu ve kişisel/kurumsal sunum varlıkları
 build_presentation.py
+build_weekly_presentation_23_11.py
+SUNUM_KONUSMA_METNI.md
 foto/
 *.pptx
 *.docx

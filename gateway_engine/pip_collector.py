@@ -1,27 +1,98 @@
 #!/usr/bin/env python3
 """
 Politika Bilgi Noktası (PIP - Policy Information Point)
-Gateway üzerinden geçen (192.168.50.10 -> 192.168.60.20) gerçek zamanlı bağlantı
-ve paket özniteliklerini (/proc/net/nf_conntrack + arayüz sayaçları + context_state.json) toplar.
+Gateway üzerinden geçen tüm dinamik istemci IP'lerinin gerçek zamanlı bağlantı
+ve paket özniteliklerini (kernel conntrack -E NEW olay akışı + conntrack -L +
+iptables sayaçları + context_state.json) toplar.
 """
+from collections import deque
 import json
 import os
 import subprocess
+import threading
 import time
 
-CONTEXT_FILE = "/vagrant/gateway_engine/context_state.json"
+CONTEXT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "context_state.json")
+GATEWAY_OWN_IPS = {"192.168.50.1", "192.168.50.2", "192.168.60.1", "192.168.60.2", "127.0.0.1"}
 
 
 class PIPCollector:
-    def __init__(self, client_ip="192.168.50.10", server_ip="192.168.60.20"):
+    def __init__(self, client_ip="192.168.50.10", server_ip="192.168.60.20", start_listener=True):
         self.client_ip = client_ip
         self.server_ip = server_ip
-        self.last_pkt_count = self._get_forward_packets()
+        self._ensure_conntrack_hook()
+        self.last_total_pkts = self._get_forward_packets()
+        self.last_ip_pkts = {}
         self.last_time = time.time()
+        self._lock = threading.Lock()
+        self._event_window = {}  # src_ip -> deque[(ts, dport, is_syn)]
+        self._window_sec = 8.0
+        self._listener_proc = None
+        if start_listener:
+            self._start_conntrack_listener()
+
+    def _ensure_conntrack_hook(self):
+        """Ubuntu 22.04 çekirdeğinde FORWARD akışlarının nf_conntrack tarafından izlenmesini garanti eder."""
+        try:
+            chk = subprocess.run(
+                ["iptables", "-t", "mangle", "-C", "FORWARD", "-m", "conntrack", "--ctstate", "INVALID", "-j", "ACCEPT"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+            )
+            if chk.returncode != 0:
+                subprocess.run(
+                    ["iptables", "-t", "mangle", "-A", "FORWARD", "-m", "conntrack", "--ctstate", "INVALID", "-j", "ACCEPT"],
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+                )
+        except Exception:
+            pass
+
+    def _start_conntrack_listener(self):
+        """Kısa ömürlü RST/SYN port taramalarını da kaçırmamak için kernel conntrack -E -e NEW olaylarını dinler."""
+        def reader():
+            try:
+                self._listener_proc = subprocess.Popen(
+                    ["conntrack", "-E", "-e", "NEW"],
+                    stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1,
+                )
+                for line in self._listener_proc.stdout:
+                    if f"dst={self.server_ip}" not in line:
+                        continue
+                    src_ip = None
+                    dport = None
+                    for tok in line.split():
+                        if tok.startswith("src=") and src_ip is None:
+                            src_ip = tok.split("=", 1)[1]
+                        elif tok.startswith("dport="):
+                            try:
+                                dport = int(tok.split("=", 1)[1])
+                            except ValueError:
+                                pass
+                            break
+                    if not src_ip or src_ip in GATEWAY_OWN_IPS or src_ip == self.server_ip or dport is None:
+                        continue
+                    now = time.time()
+                    is_syn = ("SYN_SENT" in line) or ("UNREPLIED" in line)
+                    with self._lock:
+                        dq = self._event_window.setdefault(src_ip, deque())
+                        dq.append((now, dport, is_syn))
+                        cutoff = now - self._window_sec
+                        while dq and dq[0][0] < cutoff:
+                            dq.popleft()
+            except Exception:
+                pass
+
+        threading.Thread(target=reader, daemon=True).start()
+
+    def clear_event_window(self, client_ip: str = None):
+        with self._lock:
+            if client_ip:
+                self._event_window.pop(client_ip, None)
+            else:
+                self._event_window.clear()
 
     def _get_forward_packets(self) -> int:
         try:
-            out = subprocess.check_output(["iptables", "-L", "FORWARD", "-v", "-n", "-x"], text=True) #forward zinciri (log hatasız hesaplama için)
+            out = subprocess.check_output(["iptables", "-L", "FORWARD", "-v", "-n", "-x"], text=True)
             total = 0
             for line in out.splitlines():
                 parts = line.split()
@@ -31,92 +102,218 @@ class PIPCollector:
         except Exception:
             return 0
 
-    def _inspect_conntrack(self):
-        unique_ports = set()
-        syn_sent_count = 0
-        total_entries = 0
-        sensitive_targeted = False
+    def _get_pep_ip_packets(self) -> dict:
+        """PEP_ENFORCE zincirindeki paket sayaçlarını kaynak IP bazında toplar."""
+        counts = {}
+        try:
+            out = subprocess.check_output(
+                ["iptables", "-L", "PEP_ENFORCE", "-v", "-n", "-x"],
+                stderr=subprocess.DEVNULL, text=True,
+            )
+            for line in out.splitlines():
+                parts = line.split()
+                if len(parts) >= 9 and parts[0].isdigit():
+                    pkts = int(parts[0])
+                    src = parts[7]
+                    dst = parts[8]
+                    if src not in ("0.0.0.0/0", "anywhere") and self.server_ip in dst:
+                        clean_src = src.split("/")[0]
+                        counts[clean_src] = counts.get(clean_src, 0) + pkts
+        except Exception:
+            pass
+        return counts
 
-        # /proc/net/nf_conntrack veya conntrack -L üzerinden aktif akışları oku
-        lines = []
+    def _read_conntrack_lines(self) -> list:
         if os.path.exists("/proc/net/nf_conntrack"):
             try:
                 with open("/proc/net/nf_conntrack", "r", encoding="utf-8") as f:
                     lines = f.readlines()
+                if lines:
+                    return lines
             except Exception:
-                lines = []
-        if not lines:
-            try:
-                out = subprocess.check_output(["conntrack", "-L"], stderr=subprocess.DEVNULL, text=True)
-                lines = out.splitlines()
-            except Exception:
-                lines = []
+                pass
+        try:
+            out = subprocess.check_output(["conntrack", "-L"], stderr=subprocess.DEVNULL, text=True)
+            return out.splitlines()
+        except Exception:
+            return []
 
-        for line in lines:
-            if f"src={self.client_ip}" in line and f"dst={self.server_ip}" in line:
-                total_entries += 1
-                if "SYN_SENT" in line or "TIME_WAIT" in line or "CLOSE" in line:
-                    syn_sent_count += 1
-                for token in line.split():
-                    if token.startswith("dport="):
+    def _inspect_conntrack_all(self, now: float) -> dict:
+        """
+        Kayan olay penceresini (conntrack -E NEW) + aktif conntrack -L tablosunu birleştirir.
+        """
+        stats = {}
+        cutoff = now - self._window_sec
+        rate_cutoff = now - 2.0
+
+        with self._lock:
+            for src_ip, dq in self._event_window.items():
+                while dq and dq[0][0] < cutoff:
+                    dq.popleft()
+                if not dq:
+                    continue
+                ent = stats.setdefault(
+                    src_ip,
+                    {"ports": set(), "syn_unanswered": 0, "total_conns": 0, "recent_conns": 0, "sensitive_targeted": False},
+                )
+                for ts, p, is_syn in dq:
+                    ent["total_conns"] += 1
+                    if ts >= rate_cutoff:
+                        ent["recent_conns"] += 1
+                    if is_syn:
+                        ent["syn_unanswered"] += 1
+                    ent["ports"].add(p)
+                    if p in (8080, 22, 9000):
+                        ent["sensitive_targeted"] = True
+
+        # Eğer dinleyici yoksa veya mevcut yerleşik akışlar varsa conntrack -L'i de birleştir
+        if not self._listener_proc:
+            for line in self._read_conntrack_lines():
+                if f"dst={self.server_ip}" not in line:
+                    continue
+                src_ip = None
+                dports = []
+                for tok in line.split():
+                    if tok.startswith("src=") and src_ip is None:
+                        src_ip = tok.split("=", 1)[1]
+                    elif tok.startswith("dport="):
                         try:
-                            p = int(token.split("=")[1])
-                            unique_ports.add(p)
-                            if p in (8080, 22, 9000):
-                                sensitive_targeted = True
+                            dports.append(int(tok.split("=", 1)[1]))
                         except ValueError:
                             pass
-                        break
+                if not src_ip or src_ip in GATEWAY_OWN_IPS or src_ip == self.server_ip:
+                    continue
+                entry = stats.setdefault(
+                    src_ip,
+                    {"ports": set(), "syn_unanswered": 0, "total_conns": 0, "recent_conns": 0, "sensitive_targeted": False},
+                )
+                entry["total_conns"] += 1
+                entry["recent_conns"] += 1
+                if "SYN_SENT" in line or "TIME_WAIT" in line or "CLOSE" in line:
+                    entry["syn_unanswered"] += 1
+                for p in dports:
+                    entry["ports"].add(p)
+                    if p in (8080, 22, 9000):
+                        entry["sensitive_targeted"] = True
+        return stats
 
-        return len(unique_ports), syn_sent_count, total_entries, sensitive_targeted
-
-    def collect(self) -> dict:
-        now = time.time()
-        dt = max(0.1, now - self.last_time)
-        curr_pkts = self._get_forward_packets()
-        pkt_rate = max(0.0, (curr_pkts - self.last_pkt_count) / dt)
-        self.last_pkt_count = curr_pkts
-        self.last_time = now
-
-        unique_ports, syn_unanswered, total_conns, sensitive_targeted = self._inspect_conntrack()
-
-        # Bağlam dosyasını oku (cihaz duruşu, mesai saati vb.)
-        ctx = {
+    def _load_context(self) -> dict:
+        default_ctx = {
             "device_posture_risk": 10.0,
             "off_hours": False,
             "resource_sensitivity": 30.0,
             "simulated_conn_rate_override": None,
             "simulated_unique_ports_override": None,
+            "simulated_syn_override": None,
+            "monitored_ips": [self.client_ip],
+            "clients": {},
         }
         if os.path.exists(CONTEXT_FILE):
             try:
                 with open(CONTEXT_FILE, "r", encoding="utf-8") as f:
                     loaded = json.load(f)
-                    ctx.update(loaded)
+                if isinstance(loaded, dict):
+                    default_ctx.update(loaded)
             except Exception:
                 pass
+        return default_ctx
 
-        if sensitive_targeted and ctx["resource_sensitivity"] < 75.0:
-            ctx["resource_sensitivity"] = 80.0
+    def collect_all(self, now: float = None) -> dict:
+        """Tüm aktif ve kayıtlı dinamik IP'ler için telemetri + bağlam sözlüğü döndürür."""
+        if now is None:
+            now = time.time()
+        dt = max(0.1, now - self.last_time)
 
-        conn_rate = (
-            float(ctx["simulated_conn_rate_override"])
-            if ctx.get("simulated_conn_rate_override") is not None
-            else max(pkt_rate / 4.0, float(total_conns))
+        curr_total = self._get_forward_packets()
+        total_pkt_rate = max(0.0, (curr_total - self.last_total_pkts) / dt)
+        self.last_total_pkts = curr_total
+
+        curr_ip_pkts = self._get_pep_ip_packets()
+        ct_stats = self._inspect_conntrack_all(now)
+        ctx = self._load_context()
+
+        all_ips = set(ctx.get("monitored_ips") or [self.client_ip])
+        all_ips.add(self.client_ip)
+        all_ips.update(ctx.get("clients", {}).keys())
+        all_ips.update(ct_stats.keys())
+
+        results = {}
+        for ip in sorted(all_ips):
+            ip_ctx = {
+                "device_posture_risk": ctx.get("device_posture_risk", 10.0),
+                "off_hours": ctx.get("off_hours", False),
+                "resource_sensitivity": ctx.get("resource_sensitivity", 30.0),
+                "simulated_conn_rate_override": ctx.get("simulated_conn_rate_override") if ip == self.client_ip else None,
+                "simulated_unique_ports_override": ctx.get("simulated_unique_ports_override") if ip == self.client_ip else None,
+                "simulated_syn_override": ctx.get("simulated_syn_override") if ip == self.client_ip else None,
+            }
+            per_client = ctx.get("clients", {}).get(ip)
+            if isinstance(per_client, dict):
+                ip_ctx.update(per_client)
+
+            st = ct_stats.get(ip, {"ports": set(), "syn_unanswered": 0, "total_conns": 0, "recent_conns": 0, "sensitive_targeted": False})
+            unique_ports = len(st["ports"])
+            syn_unanswered = st["syn_unanswered"]
+            recent_rate = st["recent_conns"] / 2.0
+            total_conns = st["total_conns"]
+            sensitive_targeted = st["sensitive_targeted"]
+
+            if sensitive_targeted and float(ip_ctx["resource_sensitivity"]) < 75.0:
+                ip_ctx["resource_sensitivity"] = 80.0
+
+            prev_p = self.last_ip_pkts.get(ip, curr_ip_pkts.get(ip, 0))
+            ip_pkt_rate = max(0.0, (curr_ip_pkts.get(ip, 0) - prev_p) / dt) if ip in curr_ip_pkts else (
+                total_pkt_rate if ip == self.client_ip else 0.0
+            )
+            self.last_ip_pkts[ip] = curr_ip_pkts.get(ip, 0)
+
+            conn_rate = (
+                float(ip_ctx["simulated_conn_rate_override"])
+                if ip_ctx.get("simulated_conn_rate_override") is not None
+                else max(ip_pkt_rate / 4.0, recent_rate)
+            )
+            u_ports = (
+                int(ip_ctx["simulated_unique_ports_override"])
+                if ip_ctx.get("simulated_unique_ports_override") is not None
+                else max(1, unique_ports)
+            )
+            syn_cnt = (
+                int(ip_ctx["simulated_syn_override"])
+                if ip_ctx.get("simulated_syn_override") is not None
+                else syn_unanswered
+            )
+
+            results[ip] = {
+                "client_ip": ip,
+                "timestamp": now,
+                "device_posture_risk": float(ip_ctx["device_posture_risk"]),
+                "off_hours": bool(ip_ctx["off_hours"]),
+                "resource_sensitivity": float(ip_ctx["resource_sensitivity"]),
+                "conn_rate": round(conn_rate, 2),
+                "unique_ports": u_ports,
+                "syn_unanswered": syn_cnt,
+                "raw_pkt_rate": round(ip_pkt_rate, 2),
+                "active_conntrack_flows": total_conns,
+            }
+
+        self.last_time = now
+        return results
+
+    def collect(self) -> dict:
+        """Geriye dönük uyumluluk: birincil client_ip için öznitelik döndürür."""
+        all_data = self.collect_all()
+        return all_data.get(
+            self.client_ip,
+            {
+                "client_ip": self.client_ip,
+                "timestamp": time.time(),
+                "device_posture_risk": 10.0,
+                "off_hours": False,
+                "resource_sensitivity": 30.0,
+                "conn_rate": 0.0,
+                "unique_ports": 1,
+                "syn_unanswered": 0,
+                "raw_pkt_rate": 0.0,
+                "active_conntrack_flows": 0,
+            },
         )
-        u_ports = (
-            int(ctx["simulated_unique_ports_override"])
-            if ctx.get("simulated_unique_ports_override") is not None
-            else max(1, unique_ports)
-        )
-
-        return {
-            "timestamp": now,
-            "device_posture_risk": float(ctx["device_posture_risk"]),
-            "off_hours": bool(ctx["off_hours"]),
-            "resource_sensitivity": float(ctx["resource_sensitivity"]),
-            "conn_rate": round(conn_rate, 2),
-            "unique_ports": u_ports,
-            "syn_unanswered": syn_unanswered,
-            "raw_pkt_rate": round(pkt_rate, 2),
-        }

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
 Canlı PyCharm Demo Gateway Döngüsü (VM 2: GATEWAY).
-PIP -> PDP (Adaptive Fuzzy + Dinamik Eşik) -> PEP zincirini çalıştırır
-ve her döngüde Risk Skoru ile PEP aksiyonunu terminale basar.
+Tüm dinamik IP'ler için PIP -> PDP -> PEP zincirini çalıştırır
+ve her döngüde Risk Skoru, İhlal Sayısı ile PEP aksiyonunu terminale basar.
 """
 import signal
 import sys
@@ -16,10 +16,8 @@ from pep_enforcer import PEPEnforcer
 
 def main():
     pip = PIPCollector()
-    pdp = PDPEngine(mode="adaptive")
+    pdp = PDPEngine(mode="adaptive", repeat_offender_enabled=True)
     pep = PEPEnforcer()
-
-    # Önceki demodan kalan kural varsa temizle
     pep.cleanup()
 
     def handle_exit(signum, frame):
@@ -29,21 +27,28 @@ def main():
     signal.signal(signal.SIGTERM, handle_exit)
     signal.signal(signal.SIGINT, handle_exit)
 
-    print("Süre(s) | BağlantıHızı | PortSayısı | RiskSkoru | Eşik | Kademe (PEP Aksiyonu)", flush=True)
-    print("-" * 78, flush=True)
+    print(
+        "Süre(s) | İstemci IP      | Hız   | Port | Risk  | Eşik | İhlal | Kademe (PEP Aksiyonu)",
+        flush=True,
+    )
+    print("-" * 88, flush=True)
     t0 = time.time()
 
     try:
         while True:
-            f = pip.collect()
-            d = pdp.evaluate(f)
-            pep.enforce(d["tier"])
-            print(
-                f"{time.time() - t0:6.1f}s | {f['conn_rate']:11.1f} | "
-                f"{f['unique_ports']:10d} | {d['risk_score']:9.2f} | "
-                f"{d['dynamic_threshold']:4.0f} | {d['tier']} ({d['action']})",
-                flush=True,
-            )
+            feats = pip.collect_all()
+            decs = pdp.evaluate_all(feats)
+            pep.enforce_all({ip: d["tier"] for ip, d in decs.items()})
+            elapsed = time.time() - t0
+            for ip, f in sorted(feats.items()):
+                d = decs[ip]
+                print(
+                    f"{elapsed:6.1f}s | {ip:<15s} | {f['conn_rate']:5.1f} | "
+                    f"{f['unique_ports']:4d} | {d['risk_score']:5.1f} | "
+                    f"{d['dynamic_threshold']:4.0f} | {d.get('violation_count', 0):5d} | "
+                    f"{d['tier']} ({d['action']})",
+                    flush=True,
+                )
             time.sleep(0.8)
     except KeyboardInterrupt:
         pass

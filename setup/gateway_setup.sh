@@ -13,5 +13,7 @@ grep -q "net.ipv4.ip_forward=1" /etc/sysctl.conf || echo "net.ipv4.ip_forward=1"
 iptables -F
 iptables -t nat -F
 iptables -P FORWARD ACCEPT
+# Ubuntu 22.04 çekirdeğinde FORWARD trafiği için nf_conntrack kancasını etkinleştir
+iptables -t mangle -C FORWARD -m conntrack --ctstate INVALID -j ACCEPT 2>/dev/null || iptables -t mangle -A FORWARD -m conntrack --ctstate INVALID -j ACCEPT
 
 echo "[OK] Gateway (PIP/PDP/PEP) kurulumu tamamlandi."

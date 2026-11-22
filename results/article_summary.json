@@ -1,0 +1,241 @@
+{
+  "dataset1_multirun": {
+    "Statik_ACL": {
+      "leaked_mean": 15.0,
+      "leaked_std": 0.0,
+      "pdp_us_mean": 3.27,
+      "pdp_us_std": 0.66,
+      "pdp_us_p95": 4.44,
+      "http_rtt_ms_mean": 6.47,
+      "http_rtt_ms_p95": 8.16,
+      "quarantine_step_mean": null
+    },
+    "Bradatsch_Additive": {
+      "leaked_mean": 7.0,
+      "leaked_std": 0.0,
+      "pdp_us_mean": 10.75,
+      "pdp_us_std": 0.48,
+      "pdp_us_p95": 11.58,
+      "http_rtt_ms_mean": 6.38,
+      "http_rtt_ms_p95": 7.92,
+      "quarantine_step_mean": null
+    },
+    "Hibrit_Fuzzy_RAdAC": {
+      "leaked_mean": 2.0,
+      "leaked_std": 0.0,
+      "pdp_us_mean": 20.54,
+      "pdp_us_std": 0.84,
+      "pdp_us_p95": 21.34,
+      "http_rtt_ms_mean": 6.35,
+      "http_rtt_ms_p95": 7.36,
+      "quarantine_step_mean": 1.0
+    }
+  },
+  "dataset2_confusion": {
+    "Statik_ACL": {
+      "TP": 0,
+      "FP": 0,
+      "TN": 50,
+      "FN": 50,
+      "Accuracy": 50.0,
+      "Precision": 0.0,
+      "Recall": 0.0,
+      "F1": 0.0,
+      "FPR": 0.0
+    },
+    "Bradatsch_Additive": {
+      "TP": 30,
+      "FP": 0,
+      "TN": 50,
+      "FN": 20,
+      "Accuracy": 80.0,
+      "Precision": 100.0,
+      "Recall": 60.0,
+      "F1": 75.0,
+      "FPR": 0.0
+    },
+    "Hibrit_Fuzzy_RAdAC": {
+      "TP": 50,
+      "FP": 0,
+      "TN": 50,
+      "FN": 0,
+      "Accuracy": 100.0,
+      "Precision": 100.0,
+      "Recall": 100.0,
+      "F1": 100.0,
+      "FPR": 0.0
+    }
+  },
+  "dataset3_ablation": {
+    "ablation": {
+      "1_Statik_NAC": {
+        "Recall": 0.0,
+        "F1": 0.0,
+        "FPR": 0.0,
+        "OnOff_Coverage": 0.0
+      },
+      "2_Sadece_Fuzzy": {
+        "Recall": 80.0,
+        "F1": 88.9,
+        "FPR": 0.0,
+        "OnOff_Coverage": 60.0
+      },
+      "3_Fuzzy_DinamikEsik": {
+        "Recall": 100.0,
+        "F1": 100.0,
+        "FPR": 0.0,
+        "OnOff_Coverage": 60.0
+      },
+      "4_Tam_Model_IhlalCezali": {
+        "Recall": 100.0,
+        "F1": 100.0,
+        "FPR": 0.0,
+        "OnOff_Coverage": 90.0
+      }
+    },
+    "sensitivity": [
+      {
+        "base_cooldown": 0.55,
+        "effective_cd_wave2": 0.77,
+        "recovery_steps": 7
+      },
+      {
+        "base_cooldown": 0.65,
+        "effective_cd_wave2": 0.87,
+        "recovery_steps": 12
+      },
+      {
+        "base_cooldown": 0.72,
+        "effective_cd_wave2": 0.94,
+        "recovery_steps": 24
+      },
+      {
+        "base_cooldown": 0.8,
+        "effective_cd_wave2": 0.95,
+        "recovery_steps": 24
+      }
+    ]
+  },
+  "dataset4_conntrack_scale": {
+    "real_conntrack_trace": [
+      {
+        "step": 0,
+        "phase": "Normal_HTTP",
+        "unique_ports": 1,
+        "syn_unanswered": 1,
+        "risk_score": 9.03,
+        "threshold": 80.0,
+        "tier": "TIER_0_ALLOW",
+        "http80_ok": 1
+      },
+      {
+        "step": 1,
+        "phase": "Normal_HTTP",
+        "unique_ports": 1,
+        "syn_unanswered": 2,
+        "risk_score": 8.95,
+        "threshold": 80.0,
+        "tier": "TIER_0_ALLOW",
+        "http80_ok": 1
+      },
+      {
+        "step": 2,
+        "phase": "Normal_HTTP",
+        "unique_ports": 1,
+        "syn_unanswered": 3,
+        "risk_score": 8.92,
+        "threshold": 80.0,
+        "tier": "TIER_0_ALLOW",
+        "http80_ok": 1
+      },
+      {
+        "step": 3,
+        "phase": "After_Real_Nmap",
+        "unique_ports": 70,
+        "syn_unanswered": 74,
+        "risk_score": 71.54,
+        "threshold": 72.5,
+        "tier": "TIER_2_RESTRICT",
+        "http80_ok": 1
+      },
+      {
+        "step": 4,
+        "phase": "After_Real_Nmap",
+        "unique_ports": 70,
+        "syn_unanswered": 74,
+        "risk_score": 72.03,
+        "threshold": 72.5,
+        "tier": "TIER_2_RESTRICT",
+        "http80_ok": 1
+      },
+      {
+        "step": 5,
+        "phase": "After_Real_Nmap",
+        "unique_ports": 70,
+        "syn_unanswered": 75,
+        "risk_score": 72.05,
+        "threshold": 72.5,
+        "tier": "TIER_2_RESTRICT",
+        "http80_ok": 1
+      },
+      {
+        "step": 6,
+        "phase": "After_Real_Nmap",
+        "unique_ports": 70,
+        "syn_unanswered": 76,
+        "risk_score": 72.05,
+        "threshold": 72.5,
+        "tier": "TIER_2_RESTRICT",
+        "http80_ok": 1
+      },
+      {
+        "step": 7,
+        "phase": "After_Real_Nmap",
+        "unique_ports": 70,
+        "syn_unanswered": 76,
+        "risk_score": 72.05,
+        "threshold": 72.5,
+        "tier": "TIER_2_RESTRICT",
+        "http80_ok": 1
+      }
+    ],
+    "scalability": [
+      {
+        "num_ips": 1,
+        "pip_pdp_loop_ms": 8.049,
+        "pdp_only_ms": 0.014,
+        "rss_mb": 10.57
+      },
+      {
+        "num_ips": 5,
+        "pip_pdp_loop_ms": 8.084,
+        "pdp_only_ms": 0.072,
+        "rss_mb": 10.57
+      },
+      {
+        "num_ips": 10,
+        "pip_pdp_loop_ms": 7.979,
+        "pdp_only_ms": 0.14,
+        "rss_mb": 10.57
+      },
+      {
+        "num_ips": 25,
+        "pip_pdp_loop_ms": 10.104,
+        "pdp_only_ms": 0.334,
+        "rss_mb": 10.57
+      },
+      {
+        "num_ips": 50,
+        "pip_pdp_loop_ms": 8.617,
+        "pdp_only_ms": 0.675,
+        "rss_mb": 10.57
+      },
+      {
+        "num_ips": 100,
+        "pip_pdp_loop_ms": 8.999,
+        "pdp_only_ms": 1.331,
+        "rss_mb": 10.82
+      }
+    ]
+  }
+}

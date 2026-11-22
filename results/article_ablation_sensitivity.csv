@@ -1,0 +1,5 @@
+variant,Recall,F1,FPR,OnOff_Coverage
+1_Statik_NAC,0.0,0.0,0.0,0.0
+2_Sadece_Fuzzy,80.0,88.9,0.0,60.0
+3_Fuzzy_DinamikEsik,100.0,100.0,0.0,60.0
+4_Tam_Model_IhlalCezali,100.0,100.0,0.0,90.0

@@ -1,8 +1,9 @@
-# Fuzzy-RAdAC: Context & Behavior-Aware Adaptive Network Access Control Lab
+# Fuzzy-RAdAC: Context & Behavior-Aware Adaptive Firewall & GUI Client
 
-> **Uyarlanabilir (Adaptive) Ağ Erişim Kontrolü Laboratuvarı** — A 3-VM **Zero Trust / RAdAC** experimental testbed enforcing continuous, risk-driven network access control on the Linux kernel (`iptables`, `tc`, `nf_conntrack`) using Trapezoidal Fuzzy Logic, Asymmetric EWMA Risk Memory, and Dynamic Thresholding.
+> **Uyarlanabilir (Adaptive) Ağ Erişim Kontrolü & Güvenlik Duvarı İstemcisi** — A 3-VM **Zero Trust / RAdAC** testbed and interactive **Desktop Firewall Control Client** enforcing real-time, per-IP risk-driven access control on the Linux kernel (`nf_conntrack`, `iptables`, `tc HTB`) using Trapezoidal Fuzzy Logic, Repeat-Offender (`On-Off`) Risk Memory, and Dynamic Thresholding.
 
 [![Python](https://img.shields.io/badge/Python-3.10%2B-blue.svg)](#)
+[![GUI](https://img.shields.io/badge/Desktop%20Client-Tkinter%20%2B%20Matplotlib-0D9488.svg)](#gui-client-en)
 [![Vagrant](https://img.shields.io/badge/Vagrant-VMware%20Desktop-orange.svg)](#)
 [![Platform](https://img.shields.io/badge/Guest%20OS-Ubuntu%2022.04-green.svg)](#)
 
@@ -14,109 +15,120 @@
 
 ## English Documentation
 
-### 1. Overview & Motivation
+<a id="gui-client-en"></a>
 
-Traditional network access control mechanisms (IEEE 802.1X NAC, static ACLs, RBAC) evaluate authorization **only once** at session establishment. If an authenticated endpoint becomes compromised mid-session, suffers security posture degradation, or initiates internal reconnaissance and lateral movement, its network privileges remain static.
+### 1. Interactive Desktop Firewall & Test Lab Client (`client_app/`)
 
-This project implements and evaluates a continuous **PIP → PDP → PEP** adaptive access control loop that monitors real-time connection behavior alongside device/resource context and applies **4-tier graduated enforcement** rather than a binary Allow/Block decision.
+The centerpiece of this repository is the **Adaptive Firewall & Test Lab Client** ([`pycharm_demo/0_guvenlik_merkezi_client.py`](pycharm_demo/0_guvenlik_merkezi_client.py) → [`client_app/firewall_client_gui.py`](client_app/firewall_client_gui.py)), which turns the 3-VM Linux gateway into an interactive security operations console—complete with a **Zero-VM Local Emulation fallback** (`LocalBackend`) so anyone can explore and test the client even without running VMware/Vagrant.
 
-### 2. Architecture & 3-VM Topology
+| Firewall & Multi-IP Control Panel | 5-Test Interactive Lab & In-App CSV Plotter |
+| :---: | :---: |
+| ![Firewall GUI](results/evidence_gui_firewall.png) | ![Test Lab GUI](results/evidence_gui_lab.png) |
 
-The laboratory provisions three isolated Ubuntu 22.04 virtual machines on VMware Workstation using Vagrant. Because the client and server reside in separate subnets, all traffic must traverse the Linux router (`gateway`) `FORWARD` chain.
+#### Key Client Capabilities
+- **Live Decision Engine Switching:** Toggle between **Static (NAC)**, **Bradatsch Additive**, and **Hybrid Fuzzy RAdAC** at runtime (`REST API :9999`), plus independently enable/disable **Repeat-Offender Penalty (`On-Off` Defense)** and **Dynamic Context Thresholding**.
+- **Full Gateway Firewall Operations (Dynamic Multi-IP):** Dynamically register/manage multiple source IPs (`+ IP Ekle`), issue manual `DROP`, `Whitelist (ACCEPT)`, per-IP **`tc HTB` rate limits**, and targeted port blocks, inspect active `iptables / tc` kernel rules, and reset/flush states.
+- **Live Risk & Context Simulator:** Adjust `device_posture_risk`, `resource_sensitivity`, and `off_hours` context attributes, launch normal HTTP flows or `nmap`/port scans from selected source IPs, and watch the live Matplotlib risk-vs-threshold curve.
+- **Deney Alanı (5 Interactive Tests) + Built-In CSV Plotter ([`csv_plotter.py`](client_app/csv_plotter.py)):** Run any of the 5 built-in experimental scenarios (`Start / Stop`) with live log streaming, and open any `.csv` or `.png` file from `results/` via **`Sonuç / CSV Aç`** to plot experimental datasets with Matplotlib directly inside the client window (without opening external spreadsheets).
+- **One-Click Safe Teardown:** Gracefully stops background traffic, test runners, remote VMs (`vagrant halt`), and closes the GUI from a single button.
+
+---
+
+### 2. Overview & 3-VM Architecture
+
+Traditional network access control (IEEE 802.1X NAC, static ACLs, RBAC) evaluates trust **only once** at session setup. If an authenticated endpoint initiates mid-session port scanning, low-and-slow reconnaissance, or intermittent **On-Off** attacks, static permissions leave the network exposed.
+
+This system implements a continuous multi-IP **PIP → PDP → PEP** closed loop across three isolated Ubuntu 22.04 VMs (`192.168.50.0/24` → `gateway` → `192.168.60.0/24`):
 
 ```mermaid
 flowchart LR
-    C["VM 1: client<br/>192.168.50.10/24<br/>(Normal HTTP + Burst + Nmap)"]
-    GW["VM 2: gateway<br/>192.168.50.2 | 192.168.60.2<br/>PIP -> Fuzzy PDP -> PEP (iptables + tc)"]
-    S["VM 3: server<br/>192.168.60.20/24<br/>Port 80 (Intranet) | Port 8080 (Sensitive API)"]
+    C["VM 1: client<br/>192.168.50.10..x<br/>(Multi-IP Traffic, iperf3 & Nmap)"]
+    GW["VM 2: gateway (:9999 REST API)<br/>192.168.50.2 | 192.168.60.2<br/>conntrack -E NEW -> Fuzzy PDP + On-Off Memory -> tc HTB + iptables"]
+    S["VM 3: server<br/>192.168.60.20/24<br/>Port 80 (Intranet) | Port 8080 (API) | iperf3"]
+    GUI["Host Desktop Client<br/>client_app/firewall_client_gui.py<br/>Firewall Controls + 5-Test Lab + CSV Plotter"]
 
-    C -- "192.168.50.0/24<br/>via 192.168.50.2" --> GW
-    GW -- "192.168.60.0/24<br/>FORWARD Chain" --> S
+    C -- "192.168.50.0/24" --> GW
+    GW -- "FORWARD Chain + tc HTB" --> S
+    GUI -- "SSH / REST :9999" --> GW
 ```
 
-| Virtual Machine | IP Address | Role | Key Components |
-| :--- | :--- | :--- | :--- |
-| **`client`** | `192.168.50.10/24` | Client & Threat Generator | `experiments/client_traffic_runner.py`, `nmap`, `hping3`, `curl` |
-| **`gateway`** | `192.168.50.2` / `192.168.60.2` | Router, Decision & Enforcement Node | `pip_collector.py`, `pdp_engine.py`, `pep_enforcer.py`, `controller_daemon.py` |
-| **`server`** | `192.168.60.20/24` | Target Enterprise Server | `server_app/target_server.py` (Port 80 & Port 8080, JSONL access logs) |
+| Risk Tier | Enforcement (`iptables PEP_ENFORCE` + Per-IP `tc HTB`) |
+| :--- | :--- |
+| **`TIER_0_ALLOW`** | Full access (`ACCEPT`) |
+| **`TIER_1_RATELIMIT`** | Per-IP `tc HTB 256kbit` shaping + `15/sec` limit |
+| **`TIER_2_RESTRICT`** | `REJECT` sensitive ports (`8080, 22, 9000`); throttle Port `80` (`128kbit`, `5/sec`) |
+| **`TIER_3_QUARANTINE`** | Full source IP quarantine (`iptables DROP`) |
 
-### 3. PIP – PDP – PEP Pipeline
+---
 
-1. **PIP — Policy Information Point ([`pip_collector.py`](gateway_engine/pip_collector.py)):**
-   - Parses `/proc/net/nf_conntrack` (or `conntrack -L`) to count distinct destination ports (`unique_ports`), half-open/unanswered connections (`syn_unanswered`), and attempts targeting sensitive ports (`8080`, `22`, `9000`).
-   - Reads `iptables -L FORWARD -v -n -x` counters for packet rate estimation and merges telemetry with contextual attributes (`device_posture_risk`, `off_hours`, `resource_sensitivity`) from `context_state.json`.
-2. **PDP — Policy Decision Point ([`pdp_engine.py`](gateway_engine/pdp_engine.py)):**
-   - **Trapezoidal Fuzzy Membership (`trapmf`):** Smoothly scores connection rate (`conn_rate`) and scan intensity (`unique_ports + syn_unanswered * 0.5`) instead of brittle `if-else` thresholds.
-   - **Asymmetric EWMA Risk Memory:** Responds rapidly as risk rises (`0.80 * instant_risk + 0.20 * history_score`) and cools down gradually after an attack stops (`0.35 * instant_risk + 0.65 * history_score`).
-   - **Dynamic Thresholding:** Lowers tier thresholds automatically when sensitive services (`res_sens > 30`) are targeted.
-   - Supports both `--mode static` (baseline static ACL behavior) and `--mode adaptive` (Fuzzy RAdAC).
-3. **PEP — Policy Enforcement Point ([`pep_enforcer.py`](gateway_engine/pep_enforcer.py)):**
-   - Applies graduated kernel rules via a dedicated `PEP_ENFORCE` chain in `iptables` (`FORWARD` position `1`) and bidirectional `tc` (Token Bucket Filter) traffic shaping, skipping redundant updates when the tier is unchanged:
+### 3. Quick Start — Launching the Client
 
-| Risk Range | Tier | PEP Action (`iptables` / `tc`) |
-| :--- | :--- | :--- |
-| `0 – 30` | **`TIER_0_ALLOW`** | Full access (`ACCEPT`) |
-| `31 – 60` | **`TIER_1_RATELIMIT`** | Bidirectional `tc tbf 256kbit` shaping + `15/sec` limit |
-| `61 – 80` | **`TIER_2_RESTRICT`** | `REJECT` sensitive ports (`8080, 22, 9000`); throttle Port `80` (`128kbit`, `5/sec`) |
-| `> Dynamic Threshold` | **`TIER_3_QUARANTINE`** | Full quarantine (`iptables DROP`) |
+```powershell
+# 1. Install GUI & plotting dependencies
+pip install -r requirements.txt
+
+# 2. (Optional) Start the real 3-VM lab if using VMware + Vagrant
+vagrant up --provider=vmware_desktop
+
+# 3. Launch the Desktop Firewall & Test Lab Client
+#    (Works with the live 3-VM gateway OR automatically falls back to Local Emulation)
+python pycharm_demo/0_guvenlik_merkezi_client.py
+```
+
+---
 
 ### 4. Repository Structure
 
 ```text
 .
-├── Vagrantfile                         # Defines 3 Ubuntu 22.04 VMs and isolated 50.x / 60.x subnets
-├── run_all_experiments.ps1             # Automated PowerShell runner for Scenarios 1, 2, and 3
-├── setup/
-│   ├── gateway_setup.sh                # Installs networking packages, enables ip_forward=1, prepares iptables
-│   ├── server_setup.sh                 # Configures return route & systemd target-services.service
-│   └── client_setup.sh                 # Installs nmap/hping3/curl & forces routing via gateway
-├── gateway_engine/
-│   ├── pip_collector.py                # Conntrack + iptables counter + context collector (PIP)
-│   ├── pdp_engine.py                   # Static & Fuzzy Logic + EWMA + Dynamic Threshold engine (PDP)
-│   ├── pep_enforcer.py                 # iptables + bidirectional tc TBF enforcer (PEP)
-│   ├── controller_daemon.py            # 0.5s closed-loop PIP->PDP->PEP controller & CSV logger
-│   ├── live_demo_gateway.py            # Live 0.8s terminal risk/action monitor for demonstrations
-│   └── context_state.json              # Context state file (device posture, off-hours, sensitivity)
-├── server_app/
-│   └── target_server.py                # Multi-threaded HTTP server on Port 80 (Intranet) & Port 8080 (API)
-├── experiments/
-│   ├── client_traffic_runner.py        # Traffic, burst, and TCP port scan generator for Scenarios 1–3
-│   └── plot_results.py                 # Generates 300 DPI plots and summary JSON from experiment CSVs
 ├── pycharm_demo/
-│   ├── 1_sunucu_baslat.py              # Step 1: Starts target server and tails live JSONL access logs
-│   ├── 2_gateway_baslat.py             # Step 2: Launches live gateway PIP-PDP-PEP table
-│   └── 3_istemci_canli_demo.py         # Step 3: Automated 4-stage live demo (Normal -> Limit -> Nmap -> Drop)
-└── results/                            # Measured experiment CSVs, JSON summaries, and PNG plots
+│   ├── 0_guvenlik_merkezi_client.py  # One-click Desktop GUI Client launcher (auto-detects interpreter & VMs)
+│   ├── 1_sunucu_baslat.py            # CLI Step 1: Starts target server and tails live access logs
+│   ├── 2_gateway_baslat.py           # CLI Step 2: Launches live gateway PIP-PDP-PEP monitor
+│   └── 3_istemci_canli_demo.py       # CLI Step 3: Automated 4-stage live demo script
+├── client_app/
+│   ├── firewall_client_gui.py        # Tkinter + Matplotlib Firewall Console & 5-Test Lab GUI
+│   └── csv_plotter.py                # In-app schema-aware Matplotlib plotter for results/*.csv
+├── gateway_engine/
+│   ├── gateway_service.py            # Multi-IP 0.5s closed-loop controller + Port 9999 REST API
+│   ├── pip_collector.py              # Kernel nf_conntrack (-E NEW 8s window) + iptables counter PIP
+│   ├── pdp_engine.py                 # Static / Bradatsch Additive / Hybrid Fuzzy + Repeat-Offender PDP
+│   ├── pep_enforcer.py               # Per-IP iptables PEP_ENFORCE + tc HTB enforcement (PEP)
+│   └── controller_daemon.py          # Standalone CSV-logging gateway daemon for batch experiments
+├── experiments/
+│   ├── lab_orchestrator.py           # VMBridge, LocalBackend & 5 interactive GUI test runners (test1..5)
+│   ├── dynamic_probe.py              # Multi-IP dynamic interface & HTTP/scan/iperf3 probe helper
+│   ├── article_experiments.py        # 4 statistical/kernel evaluation suites (N=5, Confusion, Ablation, 100-IP)
+│   ├── client_traffic_runner.py      # Traffic & scan generator for initial Scenarios 1–3
+│   └── plot_results.py               # Generates baseline figures from Scenarios 1–3
+├── server_app/
+│   └── target_server.py              # Multi-threaded HTTP server on Port 80 & Port 8080 (JSONL logs)
+├── setup/                            # Provisioning scripts for client, gateway, and server VMs
+├── requirements.txt                  # Python dependencies (matplotlib, numpy, pillow)
+├── Vagrantfile                       # 3-VM VMware / VirtualBox topology definition
+└── results/                          # GUI screenshots, CSV traces, kernel logs, and publication plots
 ```
 
-### 5. Setup & Usage
+---
 
-**Prerequisites:** Vagrant (2.4+), VMware Workstation (`vagrant-vmware-desktop`) or VirtualBox, and Python 3.10+ (`matplotlib`, `numpy`) on the host.
+### 5. Experimental Highlights (5 Interactive Tests + 4 Statistical Suites)
 
-1. **Provision VMs:**
-   ```powershell
-   vagrant up --provider=vmware_desktop
-   ```
-2. **Run all experiments & generate plots:**
-   ```powershell
-   .\run_all_experiments.ps1
-   ```
-3. **Run the 3-step live demo (in separate terminals / PyCharm):**
-   ```powershell
-   python pycharm_demo/1_sunucu_baslat.py
-   python pycharm_demo/2_gateway_baslat.py
-   python pycharm_demo/3_istemci_canli_demo.py
-   ```
+- **5 Client Lab Tests ([`test1..5`](results/)):**
+  - **Test 1 (On-Off Repeat-Offender):** Repeat-offender memory accumulates violations (`Max Violations: 3`), narrowing the quarantine threshold (`80.0 → 58.25`) and cutting leaked ports (`9 → 8`).
+  - **Test 2 (3-Way Model Race):** Static (`18` leaked) vs. Bradatsch Additive (`8` leaked) vs. Hybrid Fuzzy (`3` leaked).
+  - **Test 3 (Low-and-Slow Stealth Scan):** At `2.5 conn/s`, Bradatsch Additive plateaus at `45.9` without quarantine, whereas Hybrid Fuzzy reaches `78.05` and isolates at Step `6`.
+  - **Test 4 (Multi-IP `iperf3` Isolation):** Innocent `192.168.50.11` sustains `~305.6 Mbps` throughout an ongoing attack while attacker `192.168.50.12` drops immediately to `0.0 Mbps` (`TIER_3_QUARANTINE`).
+  - **Test 5 (Penalty Cooldown Curve):** Recovery shifts from `1` step (`cd=0.83`) after the 1st offense to `5` steps (`cd=0.94`) after repeated offenses.
+- **4 Article Statistical Datasets ([`results/article_summary.json`](results/article_summary.json)):**
+  - **Dataset 1 (`N=5` Live 3-VM Runs):** Hybrid Fuzzy reduces leaked ports by **`86.7%`** (`15.0 ± 0.0` → **`2.0 ± 0.0`**) with **`20.54 ± 0.84 µs`** mean PDP latency (`6.35 ms` HTTP RTT).
+  - **Dataset 2 (`100` Labeled Sessions: 50 Benign / 50 Attack):** Static (`50.0%` Acc, `0.0%` F1), Bradatsch Additive (`80.0%` Acc, `75.0%` F1, `20` missed scans), **Hybrid Fuzzy RAdAC (`100.0%` Acc, `100.0%` F1, `0.0%` FPR)**.
+  - **Dataset 3 (Ablation & Sensitivity):** Repeat-offender penalty improves On-Off coverage from `60.0%` to **`90.0%`** (`+30%`) while preserving `100.0%` F1 and `0.0%` FPR (`w_cooldown = 0.72` optimal).
+  - **Dataset 4 (`override=None` Natural `nf_conntrack` & 1–100 IP Scalability):** Unmocked `nmap` telemetry (`70` ports, `74–76` unanswered SYNs) raises risk `9.03 → 72.05` into `TIER_2_RESTRICT`; scaling from `1` to `100` concurrent IPs on a `1 vCPU / 768 MB RAM` Gateway VM takes only **`9.00 ms`** per cycle (`10.82 MB` RAM, `<2%` of the `500 ms` budget).
 
-### 6. Experimental Results
-
-All summarized metrics are stored in [`results/experiment_summary.json`](results/experiment_summary.json):
-
-- **Scenario 1 — Mid-Session Lateral Movement & Port Scanning:** Static NAC allowed **`87`** malicious connections/ports to reach the server, whereas Fuzzy RAdAC triggered quarantine at **`14.04` s**, cutting leaked connections to **`19`** (~**78% reduction**).
-- **Scenario 2 — Graduated 4-Tier Bandwidth Control:** Throughput measured **`50,006.6 kbps`** (~50 Mbps) at Tier 0, throttled to **`216.3 kbps`** at Tier 1 (`tc 256kbit`), and dropped to **`0.0 kbps`** bulk/sensitive access at Tiers 2 and 3.
-- **Scenario 3 — Decision Overhead & False-Positive Rate:** Average PDP decision latency was **`1.08 µs`** (Static) vs. **`26.16 µs`** (Adaptive Fuzzy); PEP rule application averaged **`47.99 ms`** (only on tier transitions); mean HTTP RTT was **`14.99 ms`**. Under a legitimate single-port HTTP burst (`15/15` requests), **false quarantine rate (FPR) was `0.0%`**.
-
-*(Result plots are rendered below in the [Experimental Results](#tr-results) section.)*
+![Multi-Run Errorbar & Statistical Evaluation](results/makale1_multi_run_errorbar.png)
+![100-Session Confusion Matrix](results/makale2_confusion_matrix.png)
+![Ablation & Cooldown Sensitivity](results/makale3_ablation_sensitivity.png)
+![Natural Conntrack & 100-IP Scalability](results/makale4_conntrack_and_scalability.png)
 
 ---
 
@@ -124,91 +136,46 @@ All summarized metrics are stored in [`results/experiment_summary.json`](results
 
 ## Türkçe Dokümantasyon
 
-### 1. Proje Amacı ve Problem Tanımı
+### 1. İnteraktif Masaüstü Güvenlik Duvarı & Deney Laboratuvarı İstemcisi (`client_app/`)
 
-Klasik statik ağ erişim kontrolü yaklaşımları (802.1X NAC, statik ACL, RBAC), erişim kararını yalnızca bağlantı kurulurken bir kez verir. Oturum açıldıktan sonra istemci cihaz ele geçirilse, güvenlik duruşu bozulsa veya içeride port taraması (*lateral movement / reconnaissance*) başlatsa bile sahip olduğu yetki sabit kalır.
+Bu projenin merkezindeki **Güvenlik Duvarı & Deney Merkezi İstemcisi** ([`pycharm_demo/0_guvenlik_merkezi_client.py`](pycharm_demo/0_guvenlik_merkezi_client.py) → [`client_app/firewall_client_gui.py`](client_app/firewall_client_gui.py)), VMware üzerindeki 3 sanal makineli ağ geçidini canlı yönetilen bir güvenlik duvarı konsoluna dönüştürür. VMware/Vagrant kurulu olmayan ortamlarda da çalışabilmesi için otomatik **Yerel Emülasyon (`LocalBackend`)** desteğine sahiptir.
 
-Bu projede oturum boyunca ağ davranışını ve cihaz/kaynak bağlamını sürekli izleyen, ikili (*İzin Ver / Engelle*) karar yerine **4 kademeli** tepki uygulayan uyarlanabilir bir **PIP → PDP → PEP** mimarisi geliştirilmiş ve izole bir 3 sanal makineli laboratuvarda deneysel olarak ölçülmüştür.
+#### İstemcinin Öne Çıkan Yetenekleri
+- **Anlık Karar Modu & Denetim Geçişi:** Çalışma anında **Statik (NAC)**, **Bradatsch Additive** ve **Hibrit Fuzzy RAdAC** modları arasında geçiş yapılır; **Tekrarlayan İhlal Cezası (`On-Off` Koruması)** ve **Dinamik Eşik** ayrı ayrı açılıp kapatılabilir.
+- **Dinamik Çoklu-IP Güvenlik Duvarı Yönetimi:** Sisteme anlık yeni kaynak IP ekleme (`+ IP Ekle`), `DROP`, `Whitelist (ACCEPT)`, IP bazlı **`tc HTB` hız sınırlama**, belirli portları engelleme ve canlı `iptables / tc` çekirdek kurallarını görüntüleme.
+- **Bağlam Profili & Saldırı Simülatörü:** Cihaz duruş riski, hedef hassasiyeti ve mesai dışı parametrelerini ayarlayıp seçili IP üzerinden normal trafik veya port taraması başlatarak canlı Risk-Eşik grafiğini anlık izleme.
+- **Deney Alanı (5 Test) + Program İçi CSV Çizici ([`csv_plotter.py`](client_app/csv_plotter.py)):** 5 test senaryosunu tek tuşla başlatıp durdurabilir; **`Sonuç / CSV Aç`** butonuyla `results/` altındaki `.csv` ve `.png` dosyalarını harici program açmadan doğrudan istemci içinde Matplotlib grafiği olarak çizebilirsiniz.
+- **Tek Tuşla Tam Kapatma:** Sunum veya test bittiğinde arka plandaki tüm sanal makineleri, sunucuyu ve istemciyi güvenle kapatır.
 
-### 2. Sistem Mimarisi ve Sanal Ağ Topolojisi
+### 2. Kurulum ve Hızlı Başlangıç
 
-Test ortamı VMware Workstation üzerinde Vagrant ile ayağa kaldırılan üç adet izole Ubuntu 22.04 sanal makinesinden oluşur. İstemci ve sunucu farklı alt ağlardadır; tüm trafik zorunlu olarak ortadaki Linux yönlendirici (`gateway`) üzerinden geçer.
+```powershell
+# 1. Gerekli Python kütüphanelerini kurun
+pip install -r requirements.txt
 
-| Sanal Makine | IP Adresi | Rol | Temel Bileşenler |
-| :--- | :--- | :--- | :--- |
-| **`client`** | `192.168.50.10/24` | İstemci & Saldırı Üreticisi | `experiments/client_traffic_runner.py`, `nmap`, `hping3`, `curl` |
-| **`gateway`** | `192.168.50.2` / `192.168.60.2` | Yönlendirici & Karar/Yürütme Noktası | `pip_collector.py`, `pdp_engine.py`, `pep_enforcer.py`, `controller_daemon.py` |
-| **`server`** | `192.168.60.20/24` | Hedef Kurumsal Sunucu | `server_app/target_server.py` (Port 80 & Port 8080, JSONL erişim logları) |
+# 2. (Opsiyonel) Gerçek 3-VM VMware/Vagrant ortamını ayağa kaldırın
+vagrant up --provider=vmware_desktop
 
-### 3. PIP – PDP – PEP Çalışma Mantığı
+# 3. Güvenlik Duvarı & Deney İstemcisini başlatın
+python pycharm_demo/0_guvenlik_merkezi_client.py
+```
 
-#### 3.1. PIP — Politika Bilgi Noktası ([`pip_collector.py`](gateway_engine/pip_collector.py))
-- Linux çekirdeğindeki `/proc/net/nf_conntrack` (veya `conntrack -L`) tablosundan aktif akışları okuyarak taranan benzersiz port sayısını (`unique_ports`), yarı-açık/yanıtsız bağlantı sayısını (`syn_unanswered`) ve hassas portların (`8080`, `22`, `9000`) hedeflenip hedeflenmediğini (`sensitive_targeted`) çıkarır.
-- `iptables -L FORWARD -v -n -x` sayaçlarından paket akış hızını hesaplar ve `context_state.json` içindeki cihaz güvenlik duruşu (`device_posture_risk`), mesai dışı bilgisi (`off_hours`) ve kaynak hassasiyeti (`resource_sensitivity`) ile birleştirir.
-
-#### 3.2. PDP — Bulanık Mantık Karar Motoru ([`pdp_engine.py`](gateway_engine/pdp_engine.py))
-1. **Yamuk Bulanık Üyelik (`trapmf`):** Bağlantı hızı (`conn_rate`) ve port tarama metriği (`unique_ports + syn_unanswered * 0.5`) için keskin `if-else` sınırları yerine yumuşak geçişli yamuk üyelik fonksiyonlarıyla bulanık risk puanları hesaplanır.
-2. **Asimetrik Risk Hafızası (EWMA):** Güven yavaş kazanılıp hızlı kaybedildiği için risk yükselirken `%80` anlık ağırlıkla hızla tepki verilir (`0.80 * instant_risk + 0.20 * history_score`); tehdit kesildiğinde ise `%35` ağırlıkla kademeli soğuma sağlanır.
-3. **Dinamik Eşik Ayarlama:** Hedeflenen kaynağın hassasiyetine bağlı olarak (`res_sens > 30`) kademe eşikleri aşağı çekilir (`th_tier3` baz değeri `80`'den hassas port erişiminde otomatik düşürülür).
-4. **Kıyaslama Modları:** `--mode static` klasik oturum boyu sabit izin (`TIER_0_ALLOW`) davranışını, `--mode adaptive` ise önerilen Fuzzy RAdAC motorunu çalıştırır.
-
-#### 3.3. PEP — Linux Ağ Katmanı Yürütmesi ([`pep_enforcer.py`](gateway_engine/pep_enforcer.py))
-Özel `PEP_ENFORCE` `iptables` zinciri (`FORWARD` sırası `1`) ve çift yönlü `tc` (*Traffic Control — Token Bucket Filter*) ile dört kademeli müdahale uygular (kademe değişmediğinde yeniden kural basmayarak işlem yükünü sıfırlar):
-
-| Risk Aralığı | Kademe | PEP Aksiyonu (`iptables` / `tc`) |
-| :--- | :--- | :--- |
-| `0 – 30` | **`TIER_0_ALLOW`** | Tam erişim (`ACCEPT`) |
-| `31 – 60` | **`TIER_1_RATELIMIT`** | Çift yönlü `tc tbf 256kbit` bant genişliği sınırı + `15/sec` paket limiti |
-| `61 – 80` | **`TIER_2_RESTRICT`** | Hassas portlar (`8080, 22, 9000`) `REJECT`; Port `80` için `128kbit` + `5/sec` kısıtlama |
-| `> Dinamik Eşik` | **`TIER_3_QUARANTINE`** | Tam karantina (`iptables DROP`) |
-
-### 4. Kurulum ve Çalıştırma
-
-- **Ön Koşullar:** Vagrant (2.4+), VMware Workstation (`vagrant-vmware-desktop`) veya VirtualBox, host makinede Python 3.10+ (`matplotlib`, `numpy`).
-- **Makineleri Ayağa Kaldırma:** `vagrant up --provider=vmware_desktop`
-- **Tüm Deneyleri Koşturma:** `.\run_all_experiments.ps1`
-- **Canlı Demo Akışı (PyCharm / Terminal):** Sırasıyla `pycharm_demo/1_sunucu_baslat.py`, `2_gateway_baslat.py` ve `3_istemci_canli_demo.py` çalıştırılır.
-
-<a id="tr-results"></a>
-
-### 5. Deneysel Sonuçlar & Grafikler
-
-Gerçekleştirilen ölçümler [`results/experiment_summary.json`](results/experiment_summary.json) dosyasında özetlenmiştir:
-
-#### Senaryo 1: Oturum İçi Yanal Hareket ve Port Taraması
-- **Statik NAC/ACL Sızan Bağlantı/Port:** `87`
-- **Uyarlanabilir Fuzzy RAdAC Sızan Bağlantı/Port:** `19` (~**%78** azalma)
-- **Karantina Tetiklenme Süresi:** Saldırı başladıktan kısa süre sonra (`14.04.` saniyede) karantina devreye girerek yeni sızıntıları tamamen durdurmuştur.
-
-![Senaryo 1 Yanal Hareket Karşılaştırması](results/grafik1_yanal_hareket_karsilastirma.png)
-
-#### Senaryo 2: Bağlama Göre 4 Kademeli Bant Genişliği Kontrolü
-- **Kademe 0 (`Tam Erişim`):** ortalama **`50.006,6 Kbps`** (~50 Mbps)
-- **Kademe 1 (`tc 256kbit Hız Kısıtlama`):** ortalama **`216,3 Kbps`**
-- **Kademe 2 (`Hassas Servis Engeli`):** **`0,0 Kbps`** (bulk indirme ve Port 8080 kesilir)
-- **Kademe 3 (`Tam Karantina`):** **`0,0 Kbps`** (`iptables DROP`)
-
-![Senaryo 2 Kademeli Kısıtlama Throughput](results/grafik2_kademeli_kisitlama_throughput.png)
-
-#### Senaryo 3: Hesaplama Maliyeti ve Yanlış Karantina (FPR) Analizi
-- **Statik PDP Ortalama Karar Süresi:** `1,08 µs`
-- **Uyarlanabilir Fuzzy PDP Ortalama Karar Süresi:** `26,16 µs`
-- **PEP Kural Uygulama Süresi (`iptables` / `tc`):** ortalama `47,99 ms` (yalnızca kademe geçişlerinde)
-- **Ortalama HTTP RTT:** `14,99 ms`
-- **Meşru Yoğun Trafik (*Legitimate Burst*) Başarısı:** `15/15` istek onaylandı (**%0,0 Yanlış Karantina Oranı / FPR**)
-
-![Senaryo 3 Performans ve Doğruluk Analizi](results/grafik3_performans_ve_false_positive.png)
+### 3. Özet Bulgular
+- **Çoklu Koşum (`N=5`):** Statik NAC ortalama `15.0 ± 0.0` port sızdırırken Hibrit Fuzzy RAdAC bunu **`2.0 ± 0.0`** düzeyine çekerek **`%86.7`** azaltmıştır (ort. PDP kararı `20.54 µs`).
+- **`100` Etiketli Oturum:** Klasik Bradatsch Additive `%80.0` doğruluk (`%75.0` F1) elde ederken Hibrit Fuzzy RAdAC **`%100.0` Doğruluk, `%100.0` F1-Skoru ve `%0.0` Yanlış Alarm (FPR)** sağlamıştır.
+- **Çoklu Dinamik IP İzolasyonu (`Test 4`):** Masum `192.168.50.11` istemcisi gerçek `iperf3` yüküyle ortalama `305.6 Mbps` hızını korurken saldıran `192.168.50.12` anında karantinaya (`0.0 Mbps`) alınmıştır.
+- **Ablasyon & Ölçeklenebilirlik:** Tekrarlayan ihlal cezası `On-Off` kapsama oranını `%60`'tan **`%90`'a** çıkarmış; `1 vCPU / 768 MB RAM` ağ geçidi VM'inde **`100` eşzamanlı IP** kontrol döngüsü **`9.00 ms`** (`10.82 MB` RAM) olarak ölçülmüştür.
 
 ---
 
 ## References / Akademik Referanslar
 
-- **[1] NIST SP 800-162:** *Guide to Attribute Based Access Control (ABAC) Definition and Considerations* — PIP/PDP/PEP architecture.
-- **[2] NIST SP 800-207:** *Zero Trust Architecture* — Continuous verification and dynamic policy enforcement.
-- **[5] Atlam et al. (2018):** *Fuzzy Logic in Risk-Based Access Control* (IJCNIS) — Fuzzy risk scoring from contextual attributes.
-- **[9] Bradatsch et al. (2024):** *Score-Based Network-Level Access Control* (IEEE TrustCom) — Dynamic thresholding and PDP latency evaluation.
-- **[10] Lee et al. (2017):** *Situational Awareness Based RAdAC* (IoTBDS) — Situational awareness driven dynamic firewall enforcement.
+- **[1] NIST SP 800-162:** *Guide to Attribute Based Access Control (ABAC) Definition and Considerations*
+- **[2] NIST SP 800-207:** *Zero Trust Architecture*
+- **[3] Atlam et al. (2018):** *Fuzzy Logic in Risk-Based Access Control* (IJCNIS)
+- **[4] Bradatsch et al. (2024):** *Score-Based Network-Level Access Control* (IEEE TrustCom)
+- **[5] Lee et al. (2017):** *Situational Awareness Based RAdAC* (IoTBDS)
 
 ---
 
-**Author / Geliştirici:** Hüseyin Arda Hoşcan
+**Author / Geliştirici:** Hüseyin Arda Hoşcan — İstanbul Üniversitesi-Cerrahpaşa, Siber Güvenlik YL
