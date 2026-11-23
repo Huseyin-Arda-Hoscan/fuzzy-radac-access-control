@@ -19,7 +19,7 @@
 
 ### 1. Interactive Desktop Firewall & Test Lab Client (`client_app/`)
 
-The centerpiece of this repository is the **Adaptive Firewall & Test Lab Client** ([`pycharm_demo/0_guvenlik_merkezi_client.py`](pycharm_demo/0_guvenlik_merkezi_client.py) → [`client_app/firewall_client_gui.py`](client_app/firewall_client_gui.py)), which turns the 3-VM Linux gateway into an interactive security operations console—complete with a **Zero-VM Local Emulation fallback** (`LocalBackend`) so anyone can explore and test the client even without running VMware/Vagrant.
+The centerpiece of this repository is the **Adaptive Firewall & Test Lab Client** ([`pycharm_demo/guvenlik_merkezi_client.py`](pycharm_demo/guvenlik_merkezi_client.py) → [`client_app/firewall_client_gui.py`](client_app/firewall_client_gui.py)), which turns the 3-VM Linux gateway into an interactive security operations console—complete with a **Zero-VM Local Emulation fallback** (`LocalBackend`) so anyone can explore and test the client even without running VMware/Vagrant.
 
 | Firewall & Multi-IP Control Panel | 5-Test Interactive Lab & In-App CSV Plotter |
 | :---: | :---: |
@@ -72,7 +72,7 @@ vagrant up --provider=vmware_desktop
 
 # 3. Launch the Desktop Firewall & Test Lab Client
 #    (Works with the live 3-VM gateway OR automatically falls back to Local Emulation)
-python pycharm_demo/0_guvenlik_merkezi_client.py
+python pycharm_demo/guvenlik_merkezi_client.py
 ```
 
 ---
@@ -82,7 +82,7 @@ python pycharm_demo/0_guvenlik_merkezi_client.py
 ```text
 .
 ├── pycharm_demo/
-│   ├── 0_guvenlik_merkezi_client.py  # One-click Desktop GUI Client launcher (auto-detects interpreter & VMs)
+│   ├── guvenlik_merkezi_client.py    # One-click Desktop GUI Client launcher (auto-detects interpreter & VMs)
 │   ├── 1_sunucu_baslat.py            # CLI Step 1: Starts target server and tails live access logs
 │   ├── 2_gateway_baslat.py           # CLI Step 2: Launches live gateway PIP-PDP-PEP monitor
 │   └── 3_istemci_canli_demo.py       # CLI Step 3: Automated 4-stage live demo script
@@ -138,7 +138,7 @@ python pycharm_demo/0_guvenlik_merkezi_client.py
 
 ### 1. İnteraktif Masaüstü Güvenlik Duvarı & Deney Laboratuvarı İstemcisi (`client_app/`)
 
-Bu projenin merkezindeki **Güvenlik Duvarı & Deney Merkezi İstemcisi** ([`pycharm_demo/0_guvenlik_merkezi_client.py`](pycharm_demo/0_guvenlik_merkezi_client.py) → [`client_app/firewall_client_gui.py`](client_app/firewall_client_gui.py)), VMware üzerindeki 3 sanal makineli ağ geçidini canlı yönetilen bir güvenlik duvarı konsoluna dönüştürür. VMware/Vagrant kurulu olmayan ortamlarda da çalışabilmesi için otomatik **Yerel Emülasyon (`LocalBackend`)** desteğine sahiptir.
+Bu projenin merkezindeki **Güvenlik Duvarı & Deney Merkezi İstemcisi** ([`pycharm_demo/guvenlik_merkezi_client.py`](pycharm_demo/guvenlik_merkezi_client.py) → [`client_app/firewall_client_gui.py`](client_app/firewall_client_gui.py)), VMware üzerindeki 3 sanal makineli ağ geçidini canlı yönetilen bir güvenlik duvarı konsoluna dönüştürür. VMware/Vagrant kurulu olmayan ortamlarda da çalışabilmesi için otomatik **Yerel Emülasyon (`LocalBackend`)** desteğine sahiptir.
 
 #### İstemcinin Öne Çıkan Yetenekleri
 - **Anlık Karar Modu & Denetim Geçişi:** Çalışma anında **Statik (NAC)**, **Bradatsch Additive** ve **Hibrit Fuzzy RAdAC** modları arasında geçiş yapılır; **Tekrarlayan İhlal Cezası (`On-Off` Koruması)** ve **Dinamik Eşik** ayrı ayrı açılıp kapatılabilir.
@@ -157,7 +157,7 @@ pip install -r requirements.txt
 vagrant up --provider=vmware_desktop
 
 # 3. Güvenlik Duvarı & Deney İstemcisini başlatın
-python pycharm_demo/0_guvenlik_merkezi_client.py
+python pycharm_demo/guvenlik_merkezi_client.py
 ```
 
 ### 3. Özet Bulgular
