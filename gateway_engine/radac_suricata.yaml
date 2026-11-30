@@ -1,0 +1,78 @@
+%YAML 1.1
+---
+# 1 vCPU / 768 MB RAM Gateway VM icin optimize edilmis hafif Suricata IDS yapilandirmasi
+vars:
+  address-groups:
+    HOME_NET: "[192.168.50.0/24,192.168.60.0/24]"
+    EXTERNAL_NET: "any"
+  port-groups:
+    HTTP_PORTS: "[80,8080]"
+
+default-log-dir: /var/log/suricata/
+runmode: autofp
+
+max-pending-packets: 256
+stream:
+  memcap: 16mb
+  checksum-validation: no
+  reassembly:
+    memcap: 16mb
+    depth: 128kb
+flow:
+  memcap: 16mb
+  hash-size: 4096
+defrag:
+  memcap: 4mb
+host:
+  memcap: 4mb
+
+detect:
+  profile: low
+
+af-packet:
+  - interface: eth1
+    threads: 1
+    cluster-id: 99
+    cluster-type: cluster_flow
+    defrag: yes
+    use-mmap: yes
+    ring-size: 512
+
+nfq:
+  mode: accept
+  batchcount: 10
+  fail-open: yes
+
+app-layer:
+  protocols:
+    http:
+      enabled: yes
+      memcap: 8mb
+    tls:
+      enabled: yes
+    tcp:
+      enabled: yes
+
+outputs:
+  - eve-log:
+      enabled: yes
+      filetype: regular
+      filename: radac-eve.json
+      types:
+        - alert:
+            payload: no
+            packet: no
+            http-body: no
+
+default-rule-path: /opt/radac/gateway_engine
+rule-files:
+  - radac_ids.rules
+
+logging:
+  default-log-level: notice
+  outputs:
+    - console:
+        enabled: yes
+    - file:
+        enabled: yes
+        filename: /var/log/suricata/radac-suricata.log

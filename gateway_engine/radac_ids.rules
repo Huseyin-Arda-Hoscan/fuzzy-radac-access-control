@@ -1,0 +1,9 @@
+# Hafif Katman-4 & Katman-7 Suricata IDS Kural Seti (Fuzzy-RAdAC PIP Beslemesi)
+# Amac: L4 akis izlemesinin (conntrack) goremedigi HTTP payload / L7 saldirilarini asenkron EVE JSON ile PDP'ye bildirmek.
+
+alert http any any -> 192.168.60.20 any (msg:"RADAC-IDS L7 SQL Injection (OR 1=1 / Quote)"; flow:established,to_server; http.uri; content:"1=1"; nocase; sid:9000001; rev:1; priority:1;)
+alert http any any -> 192.168.60.20 any (msg:"RADAC-IDS L7 SQL Injection (UNION SELECT)"; flow:established,to_server; http.uri; content:"union"; nocase; content:"select"; nocase; distance:0; sid:9000002; rev:1; priority:1;)
+alert http any any -> 192.168.60.20 any (msg:"RADAC-IDS L7 Path Traversal (/etc/passwd)"; flow:established,to_server; http.uri; content:"../"; sid:9000003; rev:1; priority:1;)
+alert http any any -> 192.168.60.20 any (msg:"RADAC-IDS L7 Command Injection Probe"; flow:established,to_server; http.uri; content:"cmd="; nocase; sid:9000004; rev:1; priority:1;)
+alert http any any -> 192.168.60.20 any (msg:"RADAC-IDS L7 Automated Exploit/Scanner Agent"; flow:established,to_server; http.user_agent; content:"sqlmap"; nocase; sid:9000005; rev:1; priority:2;)
+alert tcp any any -> 192.168.60.20 any (msg:"RADAC-IDS L4 Rapid SYN Port Probe"; flags:S; threshold:type both, track by_src, count 8, seconds 3; sid:9000006; rev:1; priority:2;)

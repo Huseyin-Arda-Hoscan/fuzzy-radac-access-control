@@ -3,7 +3,8 @@ set -e
 
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -y
-apt-get install -y python3 python3-pip iptables iproute2 conntrack net-tools curl iperf3 tcpdump
+apt-get install -y python3 python3-pip iptables iproute2 conntrack net-tools curl iperf3 tcpdump suricata
+systemctl disable --now suricata >/dev/null 2>&1 || true
 
 # IP yönlendirmeyi (Forwarding) kalıcı ve anlık olarak aç
 sysctl -w net.ipv4.ip_forward=1

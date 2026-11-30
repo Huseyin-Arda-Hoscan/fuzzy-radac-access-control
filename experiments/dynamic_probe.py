@@ -118,6 +118,12 @@ def main():
     p_ipf.add_argument("--ip", default="192.168.50.10")
     p_ipf.add_argument("--duration", type=int, default=6)
 
+    p_l7 = sub.add_parser("l7-attack")
+    p_l7.add_argument("--ip", default="192.168.50.10")
+    p_l7.add_argument("--port", type=int, default=80)
+    p_l7.add_argument("--path", default="/api?id=1%20or%201=1")
+    p_l7.add_argument("--timeout", type=float, default=1.0)
+
     args = parser.parse_args()
     if args.cmd == "ensure-ip":
         iface = ensure_client_ip(args.ip)
@@ -125,6 +131,11 @@ def main():
     elif args.cmd == "http":
         ensure_client_ip(args.ip)
         print(json.dumps(http_probe(args.ip, args.port, args.path, args.timeout)))
+    elif args.cmd == "l7-attack":
+        ensure_client_ip(args.ip)
+        res = http_probe(args.ip, args.port, args.path, args.timeout)
+        res["payload"] = args.path
+        print(json.dumps(res))
     elif args.cmd == "scan":
         ensure_client_ip(args.ip)
         ports = [int(x.strip()) for x in args.ports.split(",") if x.strip()]

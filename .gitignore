@@ -20,6 +20,7 @@ venv/
 build_presentation.py
 build_weekly_presentation_23_11.py
 SUNUM_KONUSMA_METNI.md
+results_arsiv/
 foto/
 *.pptx
 *.docx

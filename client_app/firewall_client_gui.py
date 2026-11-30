@@ -75,6 +75,7 @@ class FirewallClientApp:
         self.mode_var = tk.StringVar(value="adaptive")
         self.repeat_off_var = tk.BooleanVar(value=True)
         self.dyn_thresh_var = tk.BooleanVar(value=True)
+        self.ids_fusion_var = tk.BooleanVar(value=True)
         self.interval_var = tk.DoubleVar(value=0.5)
         self.conn_status_var = tk.StringVar(value="DURUM: YEREL EMÜLASYON (SALT BİLGİ)")
         self._status_state = "local"  # 'local' | 'connecting' | 'live' | 'error' | 'stopping'
@@ -236,14 +237,19 @@ class FirewallClientApp:
             f_mech, text="Tekrarlayan İhlal Cezası (On-Off)",
             variable=self.repeat_off_var, command=self._push_config,
             bg=CARD_BG, fg=RED, font=("Segoe UI", 9, "bold"),
-        ).pack(side="left", padx=4)
+        ).pack(side="left", padx=3)
         tk.Checkbutton(
             f_mech, text="Dinamik Eşik",
             variable=self.dyn_thresh_var, command=self._push_config,
             bg=CARD_BG, fg=BLUE, font=("Segoe UI", 9, "bold"),
-        ).pack(side="left", padx=4)
+        ).pack(side="left", padx=3)
+        tk.Checkbutton(
+            f_mech, text="IDS Füzyonu (Suricata)",
+            variable=self.ids_fusion_var, command=self._push_config,
+            bg=CARD_BG, fg="#7C3AED", font=("Segoe UI", 9, "bold"),
+        ).pack(side="left", padx=3)
 
-        tk.Label(f_mech, text="Döngü(sn):", bg=CARD_BG, fg=MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(6, 2))
+        tk.Label(f_mech, text="Döngü(sn):", bg=CARD_BG, fg=MUTED, font=("Segoe UI", 9)).pack(side="left", padx=(4, 2))
         cb = ttk.Combobox(f_mech, values=[0.5, 0.8, 1.0, 1.5], textvariable=self.interval_var, width=4, state="readonly")
         cb.pack(side="left")
         cb.bind("<<ComboboxSelected>>", lambda _e: self._push_config())
@@ -261,7 +267,7 @@ class FirewallClientApp:
         self.tab_lab = tk.Frame(self.nb, bg=BG)
 
         self.nb.add(self.tab_fw, text="  🛡 Güvenlik Duvarı & Gateway Kontrolü  ")
-        self.nb.add(self.tab_lab, text="  🧪 Deney Alanı (5 Test)  ")
+        self.nb.add(self.tab_lab, text="  🧪 Deney Alanı (6 Test)  ")
 
         self._build_firewall_tab()
         self._build_lab_tab()
@@ -365,6 +371,10 @@ class FirewallClientApp:
             r_trf2, text="Port 8080 Test", command=lambda: self._single_probe(8080),
             bg="#E2E8F0", fg=NAVY, relief="flat", font=("Segoe UI", 9, "bold"), pady=4,
         ).pack(side="left", padx=2)
+        tk.Button(
+            r_trf2, text="L7 SQLi", command=self._single_l7_attack,
+            bg="#7C3AED", fg="white", relief="flat", font=("Segoe UI", 9, "bold"), padx=6, pady=4, cursor="hand2",
+        ).pack(side="left", padx=2)
 
         # --- SAĞ PANEL: Canlı Tablo + Alt Sekmeler (Grafik / iptables / Log) ---
         c3 = tk.LabelFrame(right, text=" Canlı Dinamik IP & Gateway Karar Tablosu ", bg=CARD_BG, fg=NAVY, font=("Segoe UI", 10, "bold"), padx=8, pady=6)
@@ -413,7 +423,7 @@ class FirewallClientApp:
         top_bar.pack(fill="x", pady=(6, 8))
 
         tk.Label(
-            top_bar, text="DENEY LABORATUVARI (5 YENİ TEST SENARYOSU)",
+            top_bar, text="DENEY LABORATUVARI (6 TEST — L4 DAVRANIŞ + SURICATA L7 IDS/IPS)",
             font=("Segoe UI", 11, "bold"), fg=NAVY, bg=CARD_BG,
         ).pack(side="left", padx=12, pady=8)
 
@@ -447,21 +457,21 @@ class FirewallClientApp:
         body.add(left_list, weight=1)
         body.add(right_res, weight=2)
 
-        # 5 Test Kartı
+        # 6 Test Kartı
         for item in TEST_CATALOG:
-            card = tk.Frame(left_list, bg=CARD_BG, bd=1, relief="solid", padx=10, pady=8)
-            card.pack(fill="x", padx=(0, 8), pady=(0, 8))
+            card = tk.Frame(left_list, bg=CARD_BG, bd=1, relief="solid", padx=8, pady=5)
+            card.pack(fill="x", padx=(0, 8), pady=(0, 5))
             tk.Radiobutton(
                 card, text=item["name"], variable=self.selected_test_id, value=item["id"],
                 bg=CARD_BG, fg=NAVY, font=("Segoe UI", 9, "bold"), anchor="w", justify="left",
             ).pack(fill="x")
             tk.Label(
                 card, text=item["desc"], bg=CARD_BG, fg=MUTED,
-                font=("Segoe UI", 9), wraplength=360, justify="left",
-            ).pack(fill="x", padx=(22, 0), pady=(2, 0))
+                font=("Segoe UI", 8), wraplength=365, justify="left",
+            ).pack(fill="x", padx=(22, 0), pady=(1, 0))
 
         # Özet Kutu
-        self.summary_var = tk.StringVar(value="Soldan 1..5 numaralı testlerden birini seçip 'Seçili Testi Başlat' butonuna basın.")
+        self.summary_var = tk.StringVar(value="Soldan 1..6 numaralı testlerden birini seçip 'Seçili Testi Başlat' butonuna basın.")
         sum_card = tk.LabelFrame(right_res, text=" Test Özeti & Bulgular ", bg=CARD_BG, fg=NAVY, font=("Segoe UI", 9, "bold"), padx=10, pady=6)
         sum_card.pack(fill="x", pady=(0, 6))
         tk.Label(sum_card, textvariable=self.summary_var, bg=CARD_BG, fg=TEXT_DARK, font=("Segoe UI", 10, "bold"), justify="left", anchor="w").pack(fill="x")
@@ -555,8 +565,7 @@ class FirewallClientApp:
                 self.ui_queue.put(("fw_log", "Çalışan VMware VM'leri hızlı taranıyor..."))
                 info = self.vm_bridge.discover_ssh()
                 if len(info) < 3:
-                    self.ui_queue.put(("fw_log", "Sanal makineler uyandırılıyor (vagrant up --provider=vmware_desktop)..."))
-                    subprocess.check_call(["vagrant", "up", "--provider=vmware_desktop"], cwd=BASE_DIR)
+                    self.vm_bridge.boot_all_vms(lambda m: self.ui_queue.put(("fw_log", m)))
                 self.vm_bridge.ensure_infrastructure(lambda m: self.ui_queue.put(("fw_log", m)))
                 self.ui_queue.put(("vm_connected", None))
             except Exception as e:
@@ -592,12 +601,13 @@ class FirewallClientApp:
             "mode": self.mode_var.get(),
             "repeat_offender_enabled": self.repeat_off_var.get(),
             "dynamic_threshold_enabled": self.dyn_thresh_var.get(),
+            "ids_fusion_enabled": self.ids_fusion_var.get(),
             "interval": float(self.interval_var.get()),
         }
         def worker():
             try:
                 self.backend.gw_post("/config", payload)
-                self.ui_queue.put(("fw_log", f"Motor ayarlandı: mod={payload['mode']} | On-Off Ceza={payload['repeat_offender_enabled']} | Dinamik Eşik={payload['dynamic_threshold_enabled']}"))
+                self.ui_queue.put(("fw_log", f"Motor ayarlandı: mod={payload['mode']} | On-Off={payload['repeat_offender_enabled']} | Dinamik={payload['dynamic_threshold_enabled']} | IDS={payload['ids_fusion_enabled']}"))
             except Exception as e:
                 self.ui_queue.put(("fw_log", f"[HATA] Ayar gönderilemedi: {e}"))
         threading.Thread(target=worker, daemon=True).start()
@@ -680,6 +690,19 @@ class FirewallClientApp:
                 self.ui_queue.put(("fw_log", f"Tekil İstek [{ip} -> Port {port}]: {status}"))
             except Exception as e:
                 self.ui_queue.put(("fw_log", f"[HATA] İstek başarısız: {e}"))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _single_l7_attack(self):
+        ip = self.target_ip_var.get().strip()
+        if ip in ("*", "ANY", ""):
+            ip = "192.168.50.10"
+        def worker():
+            try:
+                res = self.backend.client_probe(["l7-attack", "--ip", ip, "--port", "80", "--path", "/api?id=1%20or%201=1"])
+                status = f"GEÇTİ (HTTP 200, {res.get('latency_ms')} ms)" if res.get("ok") else "ENGELLENDİ / KARANTİNA"
+                self.ui_queue.put(("fw_log", f"[L7 SQLi] {ip} -> /api?id=1 or 1=1 : {status}"))
+            except Exception as e:
+                self.ui_queue.put(("fw_log", f"[HATA] L7 probe hatası: {e}"))
         threading.Thread(target=worker, daemon=True).start()
 
     def _start_manual_traffic(self, kind: str):

@@ -1,0 +1,4 @@
+variant,loop_ms,http_rtt_ms,ram_mb,l7_blocked_pct,final_tier
+1_Sadece_Fuzzy,14.89,5.46,18.3,0.0,TIER_1_RATELIMIT
+2_Inline_IPS_NFQ,16.44,7.01,45.2,75.0,TIER_0_ALLOW
+3_Asenkron_IDS_Fuzzy,13.23,3.76,44.7,75.0,TIER_3_QUARANTINE

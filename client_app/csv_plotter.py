@@ -224,6 +224,31 @@ def _plot_scalability(rows, fig: Figure):
     return [f"{int(ip)} IP: döngü={lp:.2f} ms, PDP={pd:.3f} ms, RAM={r.get('rss_mb')} MB" for ip, lp, pd, r in zip(ips, loop_ms, pdp_ms, rows)]
 
 
+def _plot_ids_ips_hybrid(rows, fig: Figure):
+    variants = [r.get("variant", str(i)) for i, r in enumerate(rows)]
+    loops = [_to_float(r.get("loop_ms")) for r in rows]
+    rtts = [_to_float(r.get("http_rtt_ms")) for r in rows]
+    l7s = [_to_float(r.get("l7_blocked_pct")) for r in rows]
+    xs = list(range(len(variants)))
+    ax1 = fig.add_subplot(121)
+    ax2 = fig.add_subplot(122)
+    w = 0.35
+    ax1.bar([x - w / 2 for x in xs], loops, width=w, label="PIP+PDP Döngü (ms)", color="#2563EB")
+    ax1.bar([x + w / 2 for x in xs], rtts, width=w, label="HTTP RTT (ms)", color="#D97706")
+    ax1.set_xticks(xs)
+    ax1.set_xticklabels(variants, fontsize=7.5, rotation=10)
+    ax1.legend(fontsize=7.5)
+    _style_ax(ax1, "Döngü & Ağ Gecikmesi (ms)", ylabel="Milisaniye (ms)")
+
+    bars = ax2.bar(variants, l7s, color=["#64748B", "#EA580C", "#0D9488"][: len(variants)])
+    for b, v in zip(bars, l7s):
+        ax2.text(b.get_x() + b.get_width() / 2, v + 2, f"%{v:.0f}", ha="center", fontsize=8)
+    ax2.set_ylim(0, 115)
+    ax2.tick_params(axis="x", labelsize=7.5, rotation=10)
+    _style_ax(ax2, "Katman-7 Saldırı Engelleme (%)", ylabel="Engelleme (%)")
+    return [f"{v}: Döngü={lp:.2f} ms, RTT={rt:.2f} ms, L7={l7:.0f}%, RAM={r.get('ram_mb')} MB" for v, lp, rt, l7, r in zip(variants, loops, rtts, l7s, rows)]
+
+
 def _plot_gateway_trace(rows, cols, fig: Figure):
     x_col = "elapsed_sec" if "elapsed_sec" in cols else ("step" if "step" in cols else None)
     xs = [_to_float(r.get(x_col), i) for i, r in enumerate(rows)] if x_col else list(range(len(rows)))
@@ -297,6 +322,8 @@ def plot_csv_to_figure(csv_path: str, fig: Figure) -> list[str]:
         lines = _plot_ablation(rows, fig)
     elif {"num_ips", "pip_pdp_loop_ms"}.issubset(colset):
         lines = _plot_scalability(rows, fig)
+    elif {"variant", "l7_blocked_pct"}.issubset(colset):
+        lines = _plot_ids_ips_hybrid(rows, fig)
     elif "model" in colset and "risk_score" in colset:
         lines = _plot_model_series(rows, colset, fig)
     elif "risk_score" in colset:

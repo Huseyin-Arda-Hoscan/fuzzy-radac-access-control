@@ -13,6 +13,7 @@ import threading
 import time
 
 CONTEXT_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "context_state.json")
+SURICATA_EVE_FILE = "/var/log/suricata/radac-eve.json"
 GATEWAY_OWN_IPS = {"192.168.50.1", "192.168.50.2", "192.168.60.1", "192.168.60.2", "127.0.0.1"}
 
 
@@ -26,10 +27,12 @@ class PIPCollector:
         self.last_time = time.time()
         self._lock = threading.Lock()
         self._event_window = {}  # src_ip -> deque[(ts, dport, is_syn)]
+        self._ids_window = {}  # src_ip -> deque[(ts, severity, sid, sig)]
         self._window_sec = 8.0
         self._listener_proc = None
         if start_listener:
             self._start_conntrack_listener()
+            self._start_ids_listener()
 
     def _ensure_conntrack_hook(self):
         """Ubuntu 22.04 çekirdeğinde FORWARD akışlarının nf_conntrack tarafından izlenmesini garanti eder."""
@@ -83,12 +86,63 @@ class PIPCollector:
 
         threading.Thread(target=reader, daemon=True).start()
 
+    def _start_ids_listener(self):
+        """Suricata radac-eve.json uyarılarını kontrol döngüsünü bloklamadan asenkron takip eder."""
+        def reader():
+            last_inode = None
+            f = None
+            while True:
+                try:
+                    if not os.path.exists(SURICATA_EVE_FILE):
+                        if f is not None:
+                            f.close()
+                            f = None
+                            last_inode = None
+                        time.sleep(0.5)
+                        continue
+                    st = os.stat(SURICATA_EVE_FILE)
+                    if f is None or st.st_ino != last_inode or st.st_size < f.tell():
+                        if f is not None:
+                            f.close()
+                        f = open(SURICATA_EVE_FILE, "r", encoding="utf-8", errors="replace")
+                        if last_inode is None:
+                            f.seek(0, os.SEEK_END)
+                        last_inode = st.st_ino
+
+                    line = f.readline()
+                    if not line:
+                        time.sleep(0.08)
+                        continue
+                    ev = json.loads(line)
+                    if ev.get("event_type") != "alert":
+                        continue
+                    src_ip = ev.get("src_ip")
+                    if not src_ip or src_ip in GATEWAY_OWN_IPS or src_ip == self.server_ip:
+                        continue
+                    al = ev.get("alert") or {}
+                    sev = int(al.get("severity") or 2)
+                    sid = int(al.get("signature_id") or 0)
+                    sig = str(al.get("signature") or "IDS Alert")
+                    now = time.time()
+                    with self._lock:
+                        dq = self._ids_window.setdefault(src_ip, deque())
+                        dq.append((now, sev, sid, sig))
+                        cutoff = now - self._window_sec
+                        while dq and dq[0][0] < cutoff:
+                            dq.popleft()
+                except Exception:
+                    time.sleep(0.25)
+
+        threading.Thread(target=reader, daemon=True).start()
+
     def clear_event_window(self, client_ip: str = None):
         with self._lock:
             if client_ip:
                 self._event_window.pop(client_ip, None)
+                self._ids_window.pop(client_ip, None)
             else:
                 self._event_window.clear()
+                self._ids_window.clear()
 
     def _get_forward_packets(self) -> int:
         try:
@@ -197,6 +251,24 @@ class PIPCollector:
                         entry["sensitive_targeted"] = True
         return stats
 
+    def _inspect_ids_all(self, now: float) -> dict:
+        """Asenkron Suricata radac-eve.json penceresinden IP bazlı IDS alarm özetini O(1) döndürür."""
+        stats = {}
+        cutoff = now - self._window_sec
+        with self._lock:
+            for src_ip, dq in self._ids_window.items():
+                while dq and dq[0][0] < cutoff:
+                    dq.popleft()
+                if not dq:
+                    continue
+                max_sev = min(item[1] for item in dq)  # 1=en kritik, 3=düşük
+                stats[src_ip] = {
+                    "count": len(dq),
+                    "max_severity": max_sev,
+                    "last_signature": dq[-1][3],
+                }
+        return stats
+
     def _load_context(self) -> dict:
         default_ctx = {
             "device_posture_risk": 10.0,
@@ -230,12 +302,14 @@ class PIPCollector:
 
         curr_ip_pkts = self._get_pep_ip_packets()
         ct_stats = self._inspect_conntrack_all(now)
+        ids_stats = self._inspect_ids_all(now)
         ctx = self._load_context()
 
         all_ips = set(ctx.get("monitored_ips") or [self.client_ip])
         all_ips.add(self.client_ip)
         all_ips.update(ctx.get("clients", {}).keys())
         all_ips.update(ct_stats.keys())
+        all_ips.update(ids_stats.keys())
 
         results = {}
         for ip in sorted(all_ips):
@@ -246,12 +320,15 @@ class PIPCollector:
                 "simulated_conn_rate_override": ctx.get("simulated_conn_rate_override") if ip == self.client_ip else None,
                 "simulated_unique_ports_override": ctx.get("simulated_unique_ports_override") if ip == self.client_ip else None,
                 "simulated_syn_override": ctx.get("simulated_syn_override") if ip == self.client_ip else None,
+                "simulated_ids_severity_override": ctx.get("simulated_ids_severity_override") if ip == self.client_ip else None,
+                "simulated_ids_alerts_override": ctx.get("simulated_ids_alerts_override") if ip == self.client_ip else None,
             }
             per_client = ctx.get("clients", {}).get(ip)
             if isinstance(per_client, dict):
                 ip_ctx.update(per_client)
 
             st = ct_stats.get(ip, {"ports": set(), "syn_unanswered": 0, "total_conns": 0, "recent_conns": 0, "sensitive_targeted": False})
+            ids_st = ids_stats.get(ip, {"count": 0, "max_severity": 0, "last_signature": ""})
             unique_ports = len(st["ports"])
             syn_unanswered = st["syn_unanswered"]
             recent_rate = st["recent_conns"] / 2.0
@@ -282,6 +359,16 @@ class PIPCollector:
                 if ip_ctx.get("simulated_syn_override") is not None
                 else syn_unanswered
             )
+            ids_sev = (
+                int(ip_ctx["simulated_ids_severity_override"])
+                if ip_ctx.get("simulated_ids_severity_override") is not None
+                else ids_st["max_severity"]
+            )
+            ids_cnt = (
+                int(ip_ctx["simulated_ids_alerts_override"])
+                if ip_ctx.get("simulated_ids_alerts_override") is not None
+                else ids_st["count"]
+            )
 
             results[ip] = {
                 "client_ip": ip,
@@ -294,6 +381,9 @@ class PIPCollector:
                 "syn_unanswered": syn_cnt,
                 "raw_pkt_rate": round(ip_pkt_rate, 2),
                 "active_conntrack_flows": total_conns,
+                "ids_alert_count": ids_cnt,
+                "ids_max_severity": ids_sev,
+                "ids_last_signature": ids_st["last_signature"],
             }
 
         self.last_time = now

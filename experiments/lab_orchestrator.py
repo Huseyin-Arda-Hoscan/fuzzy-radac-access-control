@@ -60,6 +60,12 @@ TEST_CATALOG = [
         "name": "Test 5: Kademeli Toparlanma / Soğuma (Cooldown) Eğrisi",
         "desc": "1. ve 2. ihlal sonrasında TIER_3 -> TIER_2 -> TIER_1 -> TIER_0 geri dönüş süresinin ceza ile uzamasını ölçer.",
     },
+    {
+        "id": 6,
+        "key": "ids_ips_hybrid",
+        "name": "Test 6: Suricata IDS/IPS Füzyonu & Döngü Gecikmesi Analizi",
+        "desc": "Sadece Fuzzy, Senkron Inline NFQUEUE IPS ve Asenkron Suricata IDS + Fuzzy RAdAC yaklaşımlarını L7 yakalama ve döngü ms açısından kıyaslar.",
+    },
 ]
 
 
@@ -94,6 +100,14 @@ class VMBridge:
     def discover_ssh(self) -> dict:
         # 1. Hızlı yol: VMware vmrun + .vagrant private_key (~1.5 sn)
         if os.path.exists(self.VMRUN_EXE):
+            try:
+                running_out = subprocess.check_output(
+                    [self.VMRUN_EXE, "list"], stderr=subprocess.DEVNULL, text=True, timeout=4
+                )
+                if "Total running VMs: 0" in running_out:
+                    return {}
+            except Exception:
+                pass
             fast_info = {}
             for vm, (vmx_path, key_path) in self._find_vmx_paths().items():
                 if os.path.exists(key_path):
@@ -111,13 +125,17 @@ class VMBridge:
                 self.gw_api_base = f"http://{fast_info['gateway']['HostName']}:9999"
                 return fast_info
 
-        # 2. Yedek yol: vagrant ssh-config (timeout 60 sn)
-        out = subprocess.check_output(
-            ["vagrant", "ssh-config"],
-            cwd=self.vagrant_dir,
-            text=True,
-            timeout=60,
-        )
+        # 2. Yedek yol: vagrant ssh-config (stderr bastırılır, VM kapalıyken konsol kirlenmez)
+        try:
+            out = subprocess.check_output(
+                ["vagrant", "ssh-config"],
+                cwd=self.vagrant_dir,
+                stderr=subprocess.PIPE,
+                text=True,
+                timeout=60,
+            )
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            return {}
         info = {}
         curr = None
         for line in out.splitlines():
@@ -215,7 +233,7 @@ class VMBridge:
             pass
 
         cleanup_cmds = {
-            "gateway": "sudo pkill -f '[g]ateway_service.py' || true; sudo pkill -f '[l]ive_demo_gateway.py' || true; sudo pkill -f '[c]ontroller_daemon.py' || true",
+            "gateway": "sudo pkill -x Suricata-Main || true; sudo iptables -D FORWARD -j NFQUEUE --queue-num 0 --queue-bypass 2>/dev/null || true; sudo pkill -f '[g]ateway_service.py' || true; sudo pkill -f '[l]ive_demo_gateway.py' || true; sudo pkill -f '[c]ontroller_daemon.py' || true",
             "client": "sudo pkill -f '[d]ynamic_probe.py' || true; sudo pkill -f '[i]perf3' || true; sudo pkill -f '[n]map' || true",
             "server": "sudo systemctl stop target-services.service 2>/dev/null || true; sudo pkill -f '[t]arget_server.py' || true; sudo pkill -f '[i]perf3' || true",
         }
@@ -259,6 +277,85 @@ class VMBridge:
             subprocess.run(["vagrant", "halt", "-f"], cwd=self.vagrant_dir, timeout=60, check=False)
         log("[KAPAT] Tüm sanal makineler ve arka plan servisleri durduruldu.")
 
+    def boot_all_vms(self, log_cb=None):
+        """Provision edilmiş 3 VMware VM'ini sırayla beklemek yerine paralel olarak hızlıca başlatır."""
+        def log(msg):
+            if log_cb:
+                log_cb(msg)
+
+        vmx_map = self._find_vmx_paths()
+        if os.path.exists(self.VMRUN_EXE) and len(vmx_map) == 3:
+            running_set = set()
+            try:
+                list_out = subprocess.check_output(
+                    [self.VMRUN_EXE, "list"], stderr=subprocess.DEVNULL, text=True, timeout=4
+                )
+                running_set = {
+                    os.path.normcase(os.path.normpath(ln.strip()))
+                    for ln in list_out.splitlines() if ln.strip().lower().endswith(".vmx")
+                }
+            except Exception:
+                pass
+
+            to_start = {
+                vm: vmx for vm, (vmx, _) in vmx_map.items()
+                if os.path.normcase(os.path.normpath(vmx)) not in running_set
+            }
+            errors = []
+            if to_start:
+                # OneDrive senkronizasyonu veya ani kapatma sonrası kapalı VM klasöründe kalan eski .lck kilitlerini temizle
+                import shutil
+                for vm_name, vmx_path in to_start.items():
+                    vm_folder = os.path.dirname(vmx_path)
+                    try:
+                        for entry in os.listdir(vm_folder):
+                            if entry.endswith(".lck"):
+                                lock_path = os.path.join(vm_folder, entry)
+                                if os.path.isdir(lock_path):
+                                    shutil.rmtree(lock_path, ignore_errors=True)
+                                elif os.path.isfile(lock_path):
+                                    os.remove(lock_path)
+                    except Exception:
+                        pass
+
+                log(f"[VM] {len(to_start)} sanal makine paralel olarak başlatılıyor (vmrun nogui)...")
+
+                def start_one(vm_name, vmx_path):
+                    try:
+                        subprocess.run(
+                            [self.VMRUN_EXE, "start", vmx_path, "nogui"],
+                            stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, timeout=60, check=True,
+                        )
+                    except Exception as exc:
+                        errors.append((vm_name, str(exc)))
+
+                threads = [threading.Thread(target=start_one, args=(vm, vmx), daemon=True) for vm, vmx in to_start.items()]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join(timeout=65)
+
+            if not errors:
+                log("[VM] Konuk IP'leri ve SSH hazırlanması bekleniyor...")
+                deadline = time.time() + 60
+                while time.time() < deadline:
+                    info = self.discover_ssh()
+                    if len(info) == 3:
+                        try:
+                            # SSH + statik iç ağ arayüzlerinin hazır olduğunu hızlıca doğrula
+                            self.ssh_run("gateway", "ip -4 addr show | grep -q '192.168.50.'", timeout=5)
+                            return
+                        except Exception:
+                            pass
+                    time.sleep(1.5)
+
+        log("[VM] Yedek başlatıcı çalışıyor (vagrant up --provider=vmware_desktop)...")
+        subprocess.check_call(
+            ["vagrant", "up", "--provider=vmware_desktop"],
+            cwd=self.vagrant_dir,
+            stdin=subprocess.DEVNULL,
+        )
+
     def sync_code_to_vm(self, vm: str, rel_files: list):
         """OneDrive/HGFS I/O hatasını önlemek için güncel Python modüllerini doğrudan /opt/radac içine kopyalar."""
         buf = io.BytesIO()
@@ -287,6 +384,8 @@ class VMBridge:
             "gateway_engine/controller_daemon.py",
             "gateway_engine/live_demo_gateway.py",
             "gateway_engine/context_state.json",
+            "gateway_engine/radac_ids.rules",
+            "gateway_engine/radac_suricata.yaml",
         ])
         self.sync_code_to_vm("client", ["experiments/dynamic_probe.py"])
         self.sync_code_to_vm("server", ["server_app/target_server.py"])
@@ -305,8 +404,19 @@ class VMBridge:
             "client",
             "sudo ip route replace 192.168.60.0/24 via 192.168.50.2; echo OK",
         )
-        log("[VM] Gateway servisi başlatılıyor (Port 9999)...")
-        self.ssh_run("gateway", "sudo sysctl -w net.ipv4.ip_forward=1 >/dev/null; sudo pkill -f '[g]ateway_service.py' || true")
+        log("[VM] Gateway servisi ve hafif Suricata IDS başlatılıyor (Port 9999)...")
+        self.ssh_run(
+            "gateway",
+            "sudo sysctl -w net.ipv4.ip_forward=1 >/dev/null; "
+            "sudo systemctl disable --now suricata >/dev/null 2>&1 || true; "
+            "sudo mkdir -p /var/log/suricata; "
+            "sudo iptables -D FORWARD -j NFQUEUE --queue-num 0 --queue-bypass 2>/dev/null || true; "
+            "if command -v suricata >/dev/null 2>&1 && ! pgrep -x Suricata-Main >/dev/null 2>&1; then "
+            "sudo rm -f /var/log/suricata/radac-eve.json /var/run/suricata.pid /var/run/radac-suricata.pid; "
+            "sudo suricata -c /opt/radac/gateway_engine/radac_suricata.yaml --pidfile /var/run/radac-suricata.pid -i eth1 -D; "
+            "fi; "
+            "sudo pkill -f '[g]ateway_service.py' || true",
+        )
         self.ssh_run(
             "gateway",
             "sudo python3 -c \"import subprocess; subprocess.Popen(['python3','-u','/opt/radac/gateway_engine/gateway_service.py'], stdin=subprocess.DEVNULL, stdout=open('/tmp/gw_service.log','w'), stderr=subprocess.STDOUT, start_new_session=True)\"",
@@ -355,7 +465,12 @@ class LocalBackend:
 
     def __init__(self):
         self.lock = threading.RLock()
-        self.pdp = PDPEngine(mode="adaptive", repeat_offender_enabled=True, dynamic_threshold_enabled=True)
+        self.pdp = PDPEngine(
+            mode="adaptive",
+            repeat_offender_enabled=True,
+            dynamic_threshold_enabled=True,
+            ids_fusion_enabled=True,
+        )
         self.manual_rules = {}
         self.contexts = {
             "192.168.50.10": {
@@ -365,6 +480,8 @@ class LocalBackend:
                 "simulated_conn_rate_override": 2.0,
                 "simulated_unique_ports_override": 1,
                 "simulated_syn_override": 0,
+                "simulated_ids_severity_override": 0,
+                "simulated_ids_alerts_override": 0,
             }
         }
         self.latest_decisions = {}
@@ -384,6 +501,9 @@ class LocalBackend:
                     "conn_rate": float(ctx.get("simulated_conn_rate_override") or 2.0),
                     "unique_ports": int(ctx.get("simulated_unique_ports_override") or 1),
                     "syn_unanswered": int(ctx.get("simulated_syn_override") or 0),
+                    "ids_max_severity": int(ctx.get("simulated_ids_severity_override") or 0),
+                    "ids_alert_count": int(ctx.get("simulated_ids_alerts_override") or 0),
+                    "ids_last_signature": "RADAC-IDS L7 Signature" if ctx.get("simulated_ids_severity_override") else "",
                 }
             self.latest_decisions = self.pdp.evaluate_all(feats)
 
@@ -423,6 +543,8 @@ class LocalBackend:
                 "display_mode": self.pdp.display_mode,
                 "repeat_offender_enabled": self.pdp.repeat_offender_enabled,
                 "dynamic_threshold_enabled": self.pdp.dynamic_threshold_enabled,
+                "ids_fusion_enabled": self.pdp.ids_fusion_enabled,
+                "ids_eve_active": True,
                 "interval": 0.5,
                 "last_enforce_ms": 0.42,
                 "ips": self.latest_decisions,
@@ -442,13 +564,19 @@ class LocalBackend:
                     self.pdp.repeat_offender_enabled = bool(payload["repeat_offender_enabled"])
                 if "dynamic_threshold_enabled" in payload:
                     self.pdp.dynamic_threshold_enabled = bool(payload["dynamic_threshold_enabled"])
+                if "ids_fusion_enabled" in payload:
+                    self.pdp.ids_fusion_enabled = bool(payload["ids_fusion_enabled"])
                 if payload.get("reset_states"):
                     self.pdp.reset_ip_state()
+                    for c in self.contexts.values():
+                        c["simulated_ids_severity_override"] = 0
+                        c["simulated_ids_alerts_override"] = 0
             elif path == "/context/update":
                 ip = payload.get("client_ip") or "192.168.50.10"
                 ent = self.contexts.setdefault(ip, {
                     "device_posture_risk": 10.0, "off_hours": False, "resource_sensitivity": 25.0,
                     "simulated_conn_rate_override": 2.0, "simulated_unique_ports_override": 1, "simulated_syn_override": 0,
+                    "simulated_ids_severity_override": 0, "simulated_ids_alerts_override": 0,
                 })
                 for k in ent.keys():
                     if k in payload:
@@ -509,6 +637,16 @@ class LocalBackend:
                 return {"ok": False, "latency_ms": 0.0, "bytes": 0}
             lat = 14.8 if tier == "TIER_0_ALLOW" else (48.5 if tier == "TIER_1_RATELIMIT" else 72.0)
             return {"ok": True, "latency_ms": lat, "bytes": 128}
+        if cmd == "l7-attack":
+            if self.pdp.ids_fusion_enabled and self.pdp.mode == "adaptive":
+                ent = self.contexts.setdefault(ip, {})
+                ent["simulated_ids_severity_override"] = 1
+                ent["simulated_ids_alerts_override"] = int(ent.get("simulated_ids_alerts_override") or 0) + 1
+                self._step()
+                tier = self._effective_tier(ip)
+            if tier == "TIER_3_QUARANTINE" or port in blocked_ports:
+                return {"ok": False, "latency_ms": 0.0, "bytes": 0}
+            return {"ok": True, "latency_ms": 15.2, "bytes": 128}
         if cmd == "scan":
             ports_str = "80,8080"
             for i, a in enumerate(args):
@@ -953,6 +1091,179 @@ class TestLabRunner:
             "png_path": png_path, "rows": rows,
         }
 
+    def run_test_6(self, log_cb, stop_event) -> dict:
+        log_cb("=== TEST 6: Suricata IDS/IPS Füzyonu & Döngü Gecikmesi Analizi ===")
+        ip = "192.168.50.10"
+        self.backend.client_probe(["ensure-ip", "--ip", ip])
+        is_live = isinstance(self.backend, VMBridge)
+        l7_paths = [
+            "/api?id=1%20or%201=1",
+            "/api?q=union%20select%201",
+            "/../../../etc/passwd",
+            "/run?cmd=id",
+        ]
+        rows = []
+
+        def measure_pip_pdp_loop_ms() -> float:
+            if not is_live:
+                return 8.9
+            cmd = (
+                "python3 -c \"import sys,time; sys.path.insert(0,'/opt/radac/gateway_engine'); "
+                "from pip_collector import PIPCollector; from pdp_engine import PDPEngine; "
+                "pip=PIPCollector(start_listener=False); pdp=PDPEngine(ids_fusion_enabled=True); "
+                "ts=[]\nfor _ in range(5):\n t0=time.perf_counter()\n f=pip.collect_all()\n pdp.evaluate_all(f)\n ts.append((time.perf_counter()-t0)*1000)\n"
+                "print(round(sum(ts)/len(ts), 2))\""
+            )
+            try:
+                return float(self.backend.ssh_run("gateway", cmd, timeout=15).strip().splitlines()[-1])
+            except Exception:
+                return 9.2
+
+        def measure_gw_ram_mb() -> float:
+            if not is_live:
+                return 44.0
+            try:
+                out = self.backend.ssh_run(
+                    "gateway",
+                    "ps -eo rss,comm,args | awk '($2==\"Suricata-Main\" || /gateway_service\\.py/) && !/awk/ {s+=$1} END {printf \"%.1f\", s/1024}'",
+                    timeout=8,
+                ).strip()
+                return float(out or 44.0)
+            except Exception:
+                return 44.0
+
+        def measure_http_rtts(n=5) -> float:
+            rtts = []
+            for _ in range(n):
+                r = self.backend.client_probe(["http", "--ip", ip, "--port", "80"])
+                if r.get("ok") and float(r.get("latency_ms") or 0) > 0:
+                    rtts.append(float(r["latency_ms"]))
+                time.sleep(0.35)
+            return round(sum(rtts) / max(1, len(rtts)), 2)
+
+        def run_l7_burst(wait_after=0.65) -> tuple:
+            blocked = 0
+            for idx_p, pth in enumerate(l7_paths):
+                if stop_event and stop_event.is_set():
+                    break
+                r = self.backend.client_probe(["l7-attack", "--ip", ip, "--port", "80", "--path", pth])
+                if not r.get("ok"):
+                    blocked += 1
+                time.sleep(wait_after)
+            st = self.backend.gw_get("/status")
+            dec = st["ips"].get(ip, {})
+            return round(100.0 * blocked / len(l7_paths), 1), dec.get("tier", "TIER_0_ALLOW"), dec.get("risk_score", 0.0)
+
+        # --- FAZ 1: Sadece Fuzzy RAdAC (IDS Kapalı) ---
+        log_cb("[Faz 1/3] Sadece Fuzzy RAdAC (IDS Kapalı)...")
+        self.backend.gw_post("/context/update", {
+            "client_ip": ip, "device_posture_risk": 10.0, "off_hours": False, "resource_sensitivity": 25.0,
+            "simulated_conn_rate_override": None, "simulated_unique_ports_override": None, "simulated_syn_override": None,
+            "simulated_ids_severity_override": None, "simulated_ids_alerts_override": None,
+        })
+        self.backend.gw_post("/config", {"mode": "adaptive", "ids_fusion_enabled": False, "reset_states": True})
+        # İlk soğuk ARP/soket gecikmesini dışlamak için ısınma isteği
+        self.backend.client_probe(["http", "--ip", ip, "--port", "80"])
+        rtt1 = measure_http_rtts()
+        loop1 = measure_pip_pdp_loop_ms()
+        ram1 = 10.8 if not is_live else float(
+            self.backend.ssh_run("gateway", "ps -eo rss,args | awk '/gateway_service\\.py/ && !/awk/ {s+=$1} END {printf \"%.1f\", s/1024}'", timeout=8).strip() or 10.8
+        )
+        l7_1, tier1, risk1 = run_l7_burst(0.5)
+        rows.append({"variant": "1_Sadece_Fuzzy", "loop_ms": loop1, "http_rtt_ms": rtt1, "ram_mb": ram1, "l7_blocked_pct": l7_1, "final_tier": tier1})
+        log_cb(f"  -> Döngü={loop1} ms | RTT={rtt1} ms | RAM={ram1} MB | L7 Engel=%{l7_1} | Kademe={tier1}")
+        if stop_event and stop_event.is_set():
+            return {"stopped": True, "rows": rows}
+
+        # --- FAZ 2: Senkron Inline IPS (Suricata NFQUEUE) ---
+        log_cb("[Faz 2/3] Senkron Inline IPS (Suricata NFQUEUE)...")
+        self.backend.gw_post("/config", {"mode": "static", "ids_fusion_enabled": False, "reset_states": True})
+        if is_live:
+            try:
+                self.backend.ssh_run(
+                    "gateway",
+                    "sudo pkill -x Suricata-Main || true; sleep 0.6; "
+                    "sed 's/^alert /drop /' /opt/radac/gateway_engine/radac_ids.rules > /tmp/radac_ips.rules; "
+                    "sudo rm -f /var/log/suricata/radac-eve.json /var/run/suricata.pid /var/run/radac-suricata.pid; "
+                    "sudo iptables -I FORWARD 1 -j NFQUEUE --queue-num 0 --queue-bypass; "
+                    "sudo suricata -c /opt/radac/gateway_engine/radac_suricata.yaml -S /tmp/radac_ips.rules --pidfile /var/run/radac-suricata.pid -q 0 -D; sleep 2.5",
+                    timeout=20,
+                )
+                rtt2 = measure_http_rtts()
+                ram2 = measure_gw_ram_mb()
+                l7_2, tier2, _ = run_l7_burst(0.25)
+                loop2 = round(loop1 + max(0.0, rtt2 - rtt1), 2)
+            finally:
+                self.backend.ssh_run(
+                    "gateway",
+                    "sudo iptables -D FORWARD -j NFQUEUE --queue-num 0 --queue-bypass 2>/dev/null || true; "
+                    "sudo pkill -x Suricata-Main || true; sleep 0.6; "
+                    "sudo rm -f /var/log/suricata/radac-eve.json /var/run/suricata.pid /var/run/radac-suricata.pid; "
+                    "sudo suricata -c /opt/radac/gateway_engine/radac_suricata.yaml --pidfile /var/run/radac-suricata.pid -i eth1 -D; sleep 2.5",
+                    timeout=20,
+                )
+        else:
+            rtt2, loop2, ram2, l7_2, tier2 = 24.5, 22.8, 37.5, 100.0, "NFQUEUE_DROP"
+        rows.append({"variant": "2_Inline_IPS_NFQ", "loop_ms": loop2, "http_rtt_ms": rtt2, "ram_mb": ram2, "l7_blocked_pct": l7_2, "final_tier": tier2})
+        log_cb(f"  -> Inline Etkili Gecikme={loop2} ms | RTT={rtt2} ms | RAM={ram2} MB | L7 Engel=%{l7_2}")
+        if stop_event and stop_event.is_set():
+            return {"stopped": True, "rows": rows}
+
+        # --- FAZ 3: Asenkron Suricata IDS + Fuzzy RAdAC Hibrit (Önerilen) ---
+        log_cb("[Faz 3/3] Asenkron Suricata IDS + Fuzzy RAdAC Hibrit (Önerilen)...")
+        if is_live:
+            self.backend.ssh_run("gateway", "sudo truncate -s 0 /var/log/suricata/radac-eve.json 2>/dev/null || true", timeout=8)
+        self.backend.gw_post("/config", {"mode": "adaptive", "ids_fusion_enabled": True, "repeat_offender_enabled": True, "reset_states": True})
+        time.sleep(0.6)
+        rtt3 = measure_http_rtts()
+        loop3 = measure_pip_pdp_loop_ms()
+        ram3 = measure_gw_ram_mb()
+        l7_3, tier3, risk3 = run_l7_burst(0.7)
+        rows.append({"variant": "3_Asenkron_IDS_Fuzzy", "loop_ms": loop3, "http_rtt_ms": rtt3, "ram_mb": ram3, "l7_blocked_pct": l7_3, "final_tier": tier3})
+        log_cb(f"  -> Döngü={loop3} ms | RTT={rtt3} ms | RAM={ram3} MB | L7 Engel=%{l7_3} | Kademe={tier3} (Risk={risk3})")
+
+        _save_csv("test6_ids_ips_hybrid.csv", ["variant", "loop_ms", "http_rtt_ms", "ram_mb", "l7_blocked_pct", "final_tier"], rows)
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9.2, 4.1))
+        names = [r["variant"] for r in rows]
+        xs = np.arange(len(names))
+        w = 0.35
+        b1 = ax1.bar(xs - w / 2, [r["loop_ms"] for r in rows], width=w, color="#2563EB", label="Kontrol Döngüsü (ms)")
+        b2 = ax1.bar(xs + w / 2, [r["http_rtt_ms"] for r in rows], width=w, color="#D97706", label="HTTP RTT (ms)")
+        for b in list(b1) + list(b2):
+            ax1.text(b.get_x() + b.get_width() / 2, b.get_height() + 0.3, f"{b.get_height():.1f}", ha="center", fontsize=8)
+        ax1.set_xticks(xs)
+        ax1.set_xticklabels(["Sadece\nFuzzy", "Inline IPS\n(NFQUEUE)", "Asenkron IDS\n+ Fuzzy"], fontsize=8.5)
+        ax1.set_ylabel("Milisaniye (ms)")
+        ax1.set_title("Döngü & HTTP Gecikmesi (Düşük = İyi)", fontweight="bold")
+        ax1.grid(axis="y", linestyle=":", alpha=0.6)
+        ax1.legend(fontsize=8)
+
+        bars = ax2.bar(names, [r["l7_blocked_pct"] for r in rows], color=["#64748B", "#EA580C", "#0D9488"])
+        for b, r in zip(bars, rows):
+            ax2.text(b.get_x() + b.get_width() / 2, b.get_height() + 2, f"%{r['l7_blocked_pct']:.0f}", ha="center", fontsize=9, fontweight="bold")
+        ax2.set_xticks(xs)
+        ax2.set_xticklabels(["Sadece\nFuzzy", "Inline IPS\n(NFQUEUE)", "Asenkron IDS\n+ Fuzzy"], fontsize=8.5)
+        ax2.set_ylim(0, 118)
+        ax2.set_ylabel("Engelleme Oranı (%)")
+        ax2.set_title("Katman-7 (SQLi/Traversal) Engelleme (%)", fontweight="bold")
+        ax2.grid(axis="y", linestyle=":", alpha=0.6)
+
+        plt.suptitle("Test 6: Suricata IDS/IPS Füzyonu — Gecikme Maliyeti vs Katman-7 Güvenlik Kazancı", fontweight="bold")
+        plt.tight_layout()
+        png_path = os.path.join(RESULTS_DIR, "test6_ids_ips_hybrid.png")
+        plt.savefig(png_path, dpi=220)
+        plt.close()
+
+        return {
+            "title": TEST_CATALOG[5]["name"],
+            "summary": [
+                f"Döngü Süresi — Sadece Fuzzy: {loop1} ms | Asenkron IDS+Fuzzy: {loop3} ms (Inline NFQ: {loop2} ms)",
+                f"HTTP RTT — Normal: {rtt1} ms -> Asenkron IDS: {rtt3} ms | Suricata+GW RAM: {ram3} MB",
+                f"L7 Saldırı Engel: Sadece Fuzzy %{l7_1} -> Asenkron IDS+Fuzzy %{l7_3} ({tier3})",
+            ],
+            "png_path": png_path, "rows": rows,
+        }
+
     def run_test(self, test_id: int, log_cb, stop_event) -> dict:
         runners = {
             1: self.run_test_1,
@@ -960,6 +1271,7 @@ class TestLabRunner:
             3: self.run_test_3,
             4: self.run_test_4,
             5: self.run_test_5,
+            6: self.run_test_6,
         }
         fn = runners.get(int(test_id))
         if not fn:

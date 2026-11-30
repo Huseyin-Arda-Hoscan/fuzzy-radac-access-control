@@ -36,10 +36,12 @@ class PDPEngine:
         mode="adaptive",
         repeat_offender_enabled=True,
         dynamic_threshold_enabled=True,
+        ids_fusion_enabled=True,
     ):
         self.set_mode(mode)
         self.repeat_offender_enabled = bool(repeat_offender_enabled)
         self.dynamic_threshold_enabled = bool(dynamic_threshold_enabled)
+        self.ids_fusion_enabled = bool(ids_fusion_enabled)
         self.ip_states = {}
 
     def set_mode(self, mode: str):
@@ -195,13 +197,23 @@ class PDPEngine:
             mu_scan_normal * 5.0 + mu_scan_suspicious * 65.0 + mu_scan_attack * 98.0
         ) / max(0.001, (mu_scan_normal + mu_scan_suspicious + mu_scan_attack))
 
-        behavioral_peak = max(rate_anomaly_score, scan_anomaly_score)
+        ids_alert_count = int(context_features.get("ids_alert_count", 0))
+        ids_max_sev = int(context_features.get("ids_max_severity", 0))
+        ids_last_sig = str(context_features.get("ids_last_signature", ""))
+        if self.ids_fusion_enabled and ids_max_sev > 0:
+            ids_risk = 96.0 if ids_max_sev == 1 else (78.0 if ids_max_sev == 2 else 45.0)
+        else:
+            ids_risk = 0.0
+
+        behavioral_peak = max(rate_anomaly_score, scan_anomaly_score, ids_risk)
         instant_risk = min(
             100.0,
             0.30 * context_subscore + 0.70 * behavioral_peak
             if behavioral_peak > 40.0
             else 0.60 * context_subscore + 0.40 * behavioral_peak,
         )
+        if self.ids_fusion_enabled and ids_max_sev == 1:
+            instant_risk = max(instant_risk, 98.0)
 
         # Tekrarlayan İhlal Cezası (On-Off / Aralıklı Saldırı Koruması)
         if self.repeat_offender_enabled:
@@ -255,12 +267,16 @@ class PDPEngine:
             "action": action,
             "violation_count": state["violation_count"],
             "cooldown_weight": round(cooldown_weight, 2),
+            "ids_alert_count": ids_alert_count,
+            "ids_max_severity": ids_max_sev,
+            "ids_last_signature": ids_last_sig,
             "decision_time_us": round((t_end - t_start) / 1000.0, 2),
             "components": {
                 "posture": round(posture_risk, 1),
                 "temporal": round(temporal_risk, 1),
                 "rate_anomaly": round(rate_anomaly_score, 1),
                 "scan_anomaly": round(scan_anomaly_score, 1),
+                "ids_alert": round(ids_risk, 1),
             },
         }
         state["last_decision"] = res
