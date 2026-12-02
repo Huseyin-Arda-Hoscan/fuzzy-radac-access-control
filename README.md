@@ -321,3 +321,9 @@ Developed within the **Cybersecurity Master's Programme (Network Security Course
 5. **Mao et al. (2025):** *AT-ZTAC: Attribute and Dynamic Trust Evaluation for Cloud Environments* (*Symmetry*).
 6. **Alayed, Tahir & Ul Hassan (2026):** *End-to-End Performance Analysis of an Intelligent Zero-Trust Framework for SDN* (*Electronics*).
 7. **Boukebous et al. (2023) & Shahinfar et al. (2025):** *Suricata Multi-Threaded DPI* (*IEEE GlobConET*) & *Performance of eBPF Network Applications* (*Proc. ACM Netw.*).
+
+
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+## 📄 License
+
+This project is licensed under the [MIT License](LICENSE) — see the `LICENSE` file for details.
