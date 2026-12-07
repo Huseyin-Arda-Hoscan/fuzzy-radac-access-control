@@ -224,6 +224,67 @@ def _plot_scalability(rows, fig: Figure):
     return [f"{int(ip)} IP: döngü={lp:.2f} ms, PDP={pd:.3f} ms, RAM={r.get('rss_mb')} MB" for ip, lp, pd, r in zip(ips, loop_ms, pdp_ms, rows)]
 
 
+def _plot_github_datasets(rows, fig: Figure):
+    grouped = _group_by(rows, "dataset")
+    ds_names = list(grouped.keys())
+    lines = []
+    n_ds = min(6, len(ds_names))
+    nrows = 2 if n_ds > 2 else 1
+    ncols = (n_ds + nrows - 1) // nrows
+    for idx, ds_name in enumerate(ds_names[:n_ds]):
+        ax = fig.add_subplot(nrows, ncols, idx + 1)
+        drows = grouped[ds_name]
+        models = [r.get("model", str(i)) for i, r in enumerate(drows)]
+        f1s = [_to_float(r.get("F1")) for r in drows]
+        fprs = [_to_float(r.get("FPR")) for r in drows]
+        onoffs = [_to_float(r.get("OnOff_Coverage")) for r in drows]
+        xs = list(range(len(models)))
+        w = 0.26
+        ax.bar([x - w for x in xs], f1s, width=w, color="#1D5B9B", label="F1 %")
+        ax.bar(xs, onoffs, width=w, color="#0D9488", label="On-Off %")
+        ax.bar([x + w for x in xs], fprs, width=w, color="#DC2626", label="FPR %")
+        ax.set_xticks(xs)
+        ax.set_xticklabels([m.split("_", 1)[-1][:9] for m in models], fontsize=6.5, rotation=15)
+        ax.set_ylim(0, 115)
+        if idx == 0:
+            ax.legend(fontsize=6.5)
+        _style_ax(ax, f"{ds_name}", ylabel="Oran (%)" if idx % ncols == 0 else "")
+        best = max(drows, key=lambda r: _to_float(r.get("F1")))
+        lines.append(f"{ds_name} -> En İyi ({best.get('model')}): F1=%{_to_float(best.get('F1')):.1f}, FPR=%{_to_float(best.get('FPR')):.1f}, OnOff=%{_to_float(best.get('OnOff_Coverage')):.1f}")
+    return lines
+
+
+def _plot_ai_hybrid(rows, fig: Figure):
+    bot_rows = [r for r in rows if r.get("phase") == "Evasive_Bot"]
+    cal_rows = [r for r in rows if r.get("phase") == "Auto_Calibration"]
+    ax1 = fig.add_subplot(121)
+    ax2 = fig.add_subplot(122)
+    lines = []
+
+    grouped_bot = _group_by(bot_rows, "variant")
+    v_names = list(grouped_bot.keys())
+    blk_pcts = [_to_float(grouped_bot[v][-1].get("blocked_pct")) for v in v_names]
+    bars = ax1.bar(v_names, blk_pcts, color=["#64748B", "#D97706", "#0D9488"][: len(v_names)])
+    for b, val in zip(bars, blk_pcts):
+        ax1.text(b.get_x() + b.get_width() / 2, val + 2, f"%{val:.1f}", ha="center", fontsize=8)
+    ax1.set_ylim(0, 115)
+    ax1.tick_params(axis="x", labelsize=7.2, rotation=10)
+    _style_ax(ax1, "Gizli Bot Engelleme (%)", ylabel="Engelleme (%)")
+    for v in v_names:
+        last = grouped_bot[v][-1]
+        lines.append(f"{v}: Gizli Bot Engel=%{_to_float(last.get('blocked_pct')):.1f}, PDP={_to_float(last.get('pdp_us')):.1f} µs")
+
+    grouped_cal = _group_by(cal_rows, "variant")
+    for idx, (c_name, crows) in enumerate(grouped_cal.items()):
+        xs = [_to_float(r.get("step"), i + 1) for i, r in enumerate(crows)]
+        ys = [_to_float(r.get("risk_score")) for r in crows]
+        ax2.plot(xs, ys, "o-", linewidth=2.0, markersize=3.5, color=PALETTE[idx % len(PALETTE)], label=c_name)
+        lines.append(f"{c_name}: Son Risk={ys[-1]:.1f}, Ölçek κ={crows[-1].get('scale_factor')}")
+    ax2.legend(fontsize=7.2)
+    _style_ax(ax2, "Oto-Kalibrasyon (Yüksek Yük)", xlabel="Adım", ylabel="Risk Skoru")
+    return lines
+
+
 def _plot_ids_ips_hybrid(rows, fig: Figure):
     variants = [r.get("variant", str(i)) for i, r in enumerate(rows)]
     loops = [_to_float(r.get("loop_ms")) for r in rows]
@@ -322,6 +383,10 @@ def plot_csv_to_figure(csv_path: str, fig: Figure) -> list[str]:
         lines = _plot_ablation(rows, fig)
     elif {"num_ips", "pip_pdp_loop_ms"}.issubset(colset):
         lines = _plot_scalability(rows, fig)
+    elif {"dataset", "model", "F1", "OnOff_Coverage"}.issubset(colset):
+        lines = _plot_github_datasets(rows, fig)
+    elif {"ai_score", "scale_factor", "blocked_pct"}.issubset(colset):
+        lines = _plot_ai_hybrid(rows, fig)
     elif {"variant", "l7_blocked_pct"}.issubset(colset):
         lines = _plot_ids_ips_hybrid(rows, fig)
     elif "model" in colset and "risk_score" in colset:

@@ -1,0 +1,13 @@
+dataset,model,Accuracy,Precision,Recall,F1,FPR,OnOff_Coverage
+CIC-IDS2017,1_Statik_ACL,50.0,0.0,0.0,0.0,0.0,0.0
+CIC-IDS2017,2_Bradatsch_Additive,57.4,70.56,25.4,37.35,10.6,42.5
+CIC-IDS2017,3_Kural_Tabanli_Fuzzy,44.9,47.21,86.2,61.01,96.4,83.0
+CIC-IDS2017,4_Denetimsiz_IForest_Hibrit,66.6,74.41,50.6,60.24,17.4,78.1
+CIC-IDS2017,5_Sadece_ML_24Tree_RF,95.3,91.41,100.0,95.51,9.4,45.3
+CIC-IDS2017,6_Hibrit_AI_Fuzzy_RAdAC,97.0,95.37,98.8,97.05,4.8,100.0
+UNSW-NB15,1_Statik_ACL,50.0,0.0,0.0,0.0,0.0,0.0
+UNSW-NB15,2_Bradatsch_Additive,52.8,55.0,30.8,39.49,25.2,45.8
+UNSW-NB15,3_Kural_Tabanli_Fuzzy,49.8,49.89,93.6,65.09,94.0,89.6
+UNSW-NB15,4_Denetimsiz_IForest_Hibrit,64.1,68.8,51.6,58.97,23.4,73.8
+UNSW-NB15,5_Sadece_ML_24Tree_RF,70.2,62.66,100.0,77.04,59.6,51.3
+UNSW-NB15,6_Hibrit_AI_Fuzzy_RAdAC,81.6,73.17,99.8,84.44,36.6,99.9

@@ -6,6 +6,7 @@ yavaş/gizli (low-and-slow) tarama veya iperf3 arka plan yükü üretir.
 """
 import argparse
 import json
+import random
 import socket
 import subprocess
 import sys
@@ -95,6 +96,43 @@ def run_iperf(src_ip: str, duration: int = 8) -> dict:
         return {"ok": False, "kbps": 0.0, "error": str(e)}
 
 
+def evasive_bot_probe(
+    src_ip: str,
+    count: int = 14,
+    interval: float = 0.085,
+    ports: list = None,
+    timeout: float = 0.35,
+) -> dict:
+    """
+    Kural sınırı altında gizlenen (conn_rate ~10-11/sn, unique_ports=1-2, syn=0) ve
+    Suricata L7 imzası içermeyen periyodik bot / kimlik bilgisi doldurma (credential stuffing)
+    trafiği üretir. Yalnızca açık servis portlarını (80, 8080) hedefleyerek L4 port tarama
+    kurallarını tetiklemez; düzenli aralık (düşük IAT CV) ile çok değişkenli AI tespitini sınar.
+    """
+    target_ports = ports or [80, 8080]
+    reached = 0
+    latencies = []
+    for idx in range(count):
+        t_tick = time.perf_counter()
+        p = target_ports[1] if (idx % 4 == 3 and len(target_ports) >= 2) else target_ports[0]
+        r = http_probe(src_ip, p, path=f"/status?acct=user_{100 + idx}", timeout=timeout)
+        if r.get("ok"):
+            reached += 1
+            latencies.append(float(r.get("latency_ms", 0.0)))
+
+        elapsed = time.perf_counter() - t_tick
+        rem = interval - elapsed
+        if rem > 0 and idx < count - 1:
+            time.sleep(rem)
+
+    return {
+        "attempted": count,
+        "reached": reached,
+        "blocked": count - reached,
+        "avg_latency_ms": round(sum(latencies) / max(1, len(latencies)), 2),
+    }
+
+
 def main():
     parser = argparse.ArgumentParser()
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -124,6 +162,12 @@ def main():
     p_l7.add_argument("--path", default="/api?id=1%20or%201=1")
     p_l7.add_argument("--timeout", type=float, default=1.0)
 
+    p_ev = sub.add_parser("evasive-bot")
+    p_ev.add_argument("--ip", default="192.168.50.10")
+    p_ev.add_argument("--count", type=int, default=14)
+    p_ev.add_argument("--interval", type=float, default=0.085)
+    p_ev.add_argument("--ports", default="80,8080")
+
     args = parser.parse_args()
     if args.cmd == "ensure-ip":
         iface = ensure_client_ip(args.ip)
@@ -136,6 +180,10 @@ def main():
         res = http_probe(args.ip, args.port, args.path, args.timeout)
         res["payload"] = args.path
         print(json.dumps(res))
+    elif args.cmd == "evasive-bot":
+        ensure_client_ip(args.ip)
+        ports = [int(x.strip()) for x in args.ports.split(",") if x.strip()]
+        print(json.dumps(evasive_bot_probe(args.ip, args.count, args.interval, ports)))
     elif args.cmd == "scan":
         ensure_client_ip(args.ip)
         ports = [int(x.strip()) for x in args.ports.split(",") if x.strip()]

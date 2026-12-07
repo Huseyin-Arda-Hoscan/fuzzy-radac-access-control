@@ -27,6 +27,7 @@ foto/
 *.pdf
 ~$*
 
-# İşletim sistemi geçici dosyaları
+# İşletim sistemi geçici dosyaları ve harici büyük veri setleri
 .DS_Store
 Thumbs.db
+datasets_github/

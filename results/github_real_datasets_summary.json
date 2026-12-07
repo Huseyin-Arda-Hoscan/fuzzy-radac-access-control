@@ -1,0 +1,296 @@
+{
+  "CIC_IDS2017": {
+    "learned_scale": 8.0,
+    "rf_inf_us_per_flow": 2.22,
+    "models": {
+      "1_Statik_ACL": {
+        "Accuracy": 50.0,
+        "Precision": 0.0,
+        "Recall": 0.0,
+        "F1": 0.0,
+        "FPR": 0.0,
+        "OnOff_Coverage": 0.0,
+        "TP": 0,
+        "FP": 0,
+        "TN": 500,
+        "FN": 500,
+        "Per_Category_Acc": {
+          "BENIGN_SESSION": 100.0,
+          "Bot": 0.0,
+          "BruteForce": 0.0,
+          "DoS": 0.0,
+          "Infiltration": 0.0,
+          "PortScan": 0.0,
+          "WebAttack": 0.0,
+          "ON_OFF_REAL": 0.0
+        }
+      },
+      "2_Bradatsch_Additive": {
+        "Accuracy": 57.4,
+        "Precision": 70.56,
+        "Recall": 25.4,
+        "F1": 37.35,
+        "FPR": 10.6,
+        "OnOff_Coverage": 42.5,
+        "TP": 127,
+        "FP": 53,
+        "TN": 447,
+        "FN": 373,
+        "Per_Category_Acc": {
+          "BENIGN_SESSION": 89.4,
+          "Bot": 0.0,
+          "BruteForce": 0.0,
+          "DoS": 1.6,
+          "Infiltration": 0.0,
+          "PortScan": 100.0,
+          "WebAttack": 0.0,
+          "ON_OFF_REAL": 28.0
+        }
+      },
+      "3_Kural_Tabanli_Fuzzy": {
+        "Accuracy": 44.9,
+        "Precision": 47.21,
+        "Recall": 86.2,
+        "F1": 61.01,
+        "FPR": 96.4,
+        "OnOff_Coverage": 83.0,
+        "TP": 431,
+        "FP": 482,
+        "TN": 18,
+        "FN": 69,
+        "Per_Category_Acc": {
+          "BENIGN_SESSION": 3.6,
+          "Bot": 95.0,
+          "BruteForce": 96.6,
+          "DoS": 73.8,
+          "Infiltration": 83.3,
+          "PortScan": 100.0,
+          "WebAttack": 40.9,
+          "ON_OFF_REAL": 98.0
+        }
+      },
+      "4_Denetimsiz_IForest_Hibrit": {
+        "Accuracy": 66.6,
+        "Precision": 74.41,
+        "Recall": 50.6,
+        "F1": 60.24,
+        "FPR": 17.4,
+        "OnOff_Coverage": 78.1,
+        "TP": 253,
+        "FP": 87,
+        "TN": 413,
+        "FN": 247,
+        "Per_Category_Acc": {
+          "BENIGN_SESSION": 82.6,
+          "Bot": 10.0,
+          "BruteForce": 0.0,
+          "DoS": 95.8,
+          "Infiltration": 100.0,
+          "PortScan": 1.2,
+          "WebAttack": 18.2,
+          "ON_OFF_REAL": 38.0
+        }
+      },
+      "5_Sadece_ML_24Tree_RF": {
+        "Accuracy": 95.3,
+        "Precision": 91.41,
+        "Recall": 100.0,
+        "F1": 95.51,
+        "FPR": 9.4,
+        "OnOff_Coverage": 45.3,
+        "TP": 500,
+        "FP": 47,
+        "TN": 453,
+        "FN": 0,
+        "Per_Category_Acc": {
+          "BENIGN_SESSION": 90.6,
+          "Bot": 100.0,
+          "BruteForce": 100.0,
+          "DoS": 100.0,
+          "Infiltration": 100.0,
+          "PortScan": 100.0,
+          "WebAttack": 100.0,
+          "ON_OFF_REAL": 100.0
+        }
+      },
+      "6_Hibrit_AI_Fuzzy_RAdAC": {
+        "Accuracy": 97.0,
+        "Precision": 95.37,
+        "Recall": 98.8,
+        "F1": 97.05,
+        "FPR": 4.8,
+        "OnOff_Coverage": 100.0,
+        "TP": 494,
+        "FP": 24,
+        "TN": 476,
+        "FN": 6,
+        "Per_Category_Acc": {
+          "BENIGN_SESSION": 95.2,
+          "Bot": 100.0,
+          "BruteForce": 100.0,
+          "DoS": 100.0,
+          "Infiltration": 0.0,
+          "PortScan": 100.0,
+          "WebAttack": 100.0,
+          "ON_OFF_REAL": 100.0
+        }
+      }
+    }
+  },
+  "UNSW_NB15": {
+    "learned_scale": 3.829,
+    "rf_inf_us_per_flow": 0.76,
+    "models": {
+      "1_Statik_ACL": {
+        "Accuracy": 50.0,
+        "Precision": 0.0,
+        "Recall": 0.0,
+        "F1": 0.0,
+        "FPR": 0.0,
+        "OnOff_Coverage": 0.0,
+        "TP": 0,
+        "FP": 0,
+        "TN": 500,
+        "FN": 500,
+        "Per_Category_Acc": {
+          "BENIGN_SESSION": 100.0,
+          "Analysis": 0.0,
+          "Backdoor": 0.0,
+          "DoS": 0.0,
+          "Exploits": 0.0,
+          "Fuzzers": 0.0,
+          "Generic": 0.0,
+          "Reconnaissance": 0.0,
+          "Shellcode": 0.0,
+          "Worms": 0.0,
+          "ON_OFF_REAL": 0.0
+        }
+      },
+      "2_Bradatsch_Additive": {
+        "Accuracy": 52.8,
+        "Precision": 55.0,
+        "Recall": 30.8,
+        "F1": 39.49,
+        "FPR": 25.2,
+        "OnOff_Coverage": 45.8,
+        "TP": 154,
+        "FP": 126,
+        "TN": 374,
+        "FN": 346,
+        "Per_Category_Acc": {
+          "BENIGN_SESSION": 74.8,
+          "Analysis": 0.0,
+          "Backdoor": 0.0,
+          "DoS": 0.0,
+          "Exploits": 1.2,
+          "Fuzzers": 6.4,
+          "Generic": 82.1,
+          "Reconnaissance": 0.0,
+          "Shellcode": 16.7,
+          "Worms": 0.0,
+          "ON_OFF_REAL": 26.0
+        }
+      },
+      "3_Kural_Tabanli_Fuzzy": {
+        "Accuracy": 49.8,
+        "Precision": 49.89,
+        "Recall": 93.6,
+        "F1": 65.09,
+        "FPR": 94.0,
+        "OnOff_Coverage": 89.6,
+        "TP": 468,
+        "FP": 470,
+        "TN": 30,
+        "FN": 32,
+        "Per_Category_Acc": {
+          "BENIGN_SESSION": 6.0,
+          "Analysis": 100.0,
+          "Backdoor": 100.0,
+          "DoS": 100.0,
+          "Exploits": 74.4,
+          "Fuzzers": 91.5,
+          "Generic": 100.0,
+          "Reconnaissance": 96.3,
+          "Shellcode": 100.0,
+          "Worms": 50.0,
+          "ON_OFF_REAL": 98.7
+        }
+      },
+      "4_Denetimsiz_IForest_Hibrit": {
+        "Accuracy": 64.1,
+        "Precision": 68.8,
+        "Recall": 51.6,
+        "F1": 58.97,
+        "FPR": 23.4,
+        "OnOff_Coverage": 73.8,
+        "TP": 258,
+        "FP": 117,
+        "TN": 383,
+        "FN": 242,
+        "Per_Category_Acc": {
+          "BENIGN_SESSION": 76.6,
+          "Analysis": 33.3,
+          "Backdoor": 16.7,
+          "DoS": 43.8,
+          "Exploits": 30.2,
+          "Fuzzers": 31.9,
+          "Generic": 97.8,
+          "Reconnaissance": 0.0,
+          "Shellcode": 0.0,
+          "Worms": 16.7,
+          "ON_OFF_REAL": 45.3
+        }
+      },
+      "5_Sadece_ML_24Tree_RF": {
+        "Accuracy": 70.2,
+        "Precision": 62.66,
+        "Recall": 100.0,
+        "F1": 77.04,
+        "FPR": 59.6,
+        "OnOff_Coverage": 51.3,
+        "TP": 500,
+        "FP": 298,
+        "TN": 202,
+        "FN": 0,
+        "Per_Category_Acc": {
+          "BENIGN_SESSION": 40.4,
+          "Analysis": 100.0,
+          "Backdoor": 100.0,
+          "DoS": 100.0,
+          "Exploits": 100.0,
+          "Fuzzers": 100.0,
+          "Generic": 100.0,
+          "Reconnaissance": 100.0,
+          "Shellcode": 100.0,
+          "Worms": 100.0,
+          "ON_OFF_REAL": 100.0
+        }
+      },
+      "6_Hibrit_AI_Fuzzy_RAdAC": {
+        "Accuracy": 81.6,
+        "Precision": 73.17,
+        "Recall": 99.8,
+        "F1": 84.44,
+        "FPR": 36.6,
+        "OnOff_Coverage": 99.9,
+        "TP": 499,
+        "FP": 183,
+        "TN": 317,
+        "FN": 1,
+        "Per_Category_Acc": {
+          "BENIGN_SESSION": 63.4,
+          "Analysis": 100.0,
+          "Backdoor": 100.0,
+          "DoS": 100.0,
+          "Exploits": 100.0,
+          "Fuzzers": 97.9,
+          "Generic": 100.0,
+          "Reconnaissance": 100.0,
+          "Shellcode": 100.0,
+          "Worms": 100.0,
+          "ON_OFF_REAL": 100.0
+        }
+      }
+    }
+  }
+}

@@ -28,6 +28,8 @@ class GatewayController:
             repeat_offender_enabled=True,
             dynamic_threshold_enabled=True,
             ids_fusion_enabled=True,
+            ai_enabled=True,
+            ai_auto_calibrate=True,
         )
         self.pep = PEPEnforcer()
         self.pep.cleanup()
@@ -70,6 +72,10 @@ class GatewayController:
                 "repeat_offender_enabled": self.pdp.repeat_offender_enabled,
                 "dynamic_threshold_enabled": self.pdp.dynamic_threshold_enabled,
                 "ids_fusion_enabled": self.pdp.ids_fusion_enabled,
+                "ai_enabled": self.pdp.ai_enabled,
+                "ai_auto_calibrate": self.pdp.ai_auto_calibrate,
+                "ai_scale_factor": round(self.pdp.ai_engine.calibrator.scale_factor, 3) if self.pdp.ai_engine else 1.0,
+                "ai_baseline_rate": round(self.pdp.ai_engine.calibrator.mean_rate, 2) if self.pdp.ai_engine else 4.0,
                 "ids_eve_active": os.path.exists("/var/log/suricata/radac-eve.json"),
                 "interval": self.interval,
                 "last_enforce_ms": self.last_enforce_ms,
@@ -90,6 +96,10 @@ class GatewayController:
                 self.pdp.dynamic_threshold_enabled = bool(payload["dynamic_threshold_enabled"])
             if "ids_fusion_enabled" in payload:
                 self.pdp.ids_fusion_enabled = bool(payload["ids_fusion_enabled"])
+            if "ai_enabled" in payload:
+                self.pdp.ai_enabled = bool(payload["ai_enabled"])
+            if "ai_auto_calibrate" in payload:
+                self.pdp.ai_auto_calibrate = bool(payload["ai_auto_calibrate"])
             if "interval" in payload:
                 self.interval = max(0.2, min(5.0, float(payload["interval"])))
             if payload.get("reset_states"):
@@ -116,6 +126,7 @@ class GatewayController:
                     "simulated_syn_override",
                     "simulated_ids_severity_override",
                     "simulated_ids_alerts_override",
+                    "simulated_iat_cv_override",
                 ):
                     if k in payload:
                         c_entry[k] = payload[k]
@@ -132,6 +143,7 @@ class GatewayController:
                     "simulated_syn_override",
                     "simulated_ids_severity_override",
                     "simulated_ids_alerts_override",
+                    "simulated_iat_cv_override",
                 ):
                     if k in payload:
                         ctx[k] = payload[k]

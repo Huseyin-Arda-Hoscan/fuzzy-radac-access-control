@@ -15,6 +15,8 @@ Referanslar:
 """
 import time
 
+from ai_engine import HybridAIEngine
+
 
 def trapmf(x, a, b, c, d):
     """Yamuk (Trapezoidal) Bulanık Üyelik Fonksiyonu."""
@@ -29,7 +31,7 @@ def trapmf(x, a, b, c, d):
 
 
 class PDPEngine:
-    VALID_MODES = ("static", "additive", "adaptive", "hybrid")
+    VALID_MODES = ("static", "additive", "ml_only", "adaptive", "hybrid")
 
     def __init__(
         self,
@@ -37,11 +39,16 @@ class PDPEngine:
         repeat_offender_enabled=True,
         dynamic_threshold_enabled=True,
         ids_fusion_enabled=True,
+        ai_enabled=True,
+        ai_auto_calibrate=True,
     ):
         self.set_mode(mode)
         self.repeat_offender_enabled = bool(repeat_offender_enabled)
         self.dynamic_threshold_enabled = bool(dynamic_threshold_enabled)
         self.ids_fusion_enabled = bool(ids_fusion_enabled)
+        self.ai_enabled = bool(ai_enabled)
+        self.ai_auto_calibrate = bool(ai_auto_calibrate)
+        self.ai_engine = HybridAIEngine() if (self.ai_enabled or self.mode == "ml_only") else None
         self.ip_states = {}
 
     def set_mode(self, mode: str):
@@ -65,9 +72,11 @@ class PDPEngine:
         )
 
     def reset_ip_state(self, client_ip: str = None):
-        """Belirli bir IP'nin veya tüm IP'lerin ihlal/EWMA geçmişini sıfırlar."""
+        """Belirli bir IP'nin veya tüm IP'lerin ihlal/EWMA ve AI kalibrasyon geçmişini sıfırlar."""
         if client_ip is None:
             self.ip_states.clear()
+            if self.ai_engine is not None:
+                self.ai_engine.reset()
         else:
             self.ip_states.pop(client_ip, None)
 
@@ -179,12 +188,81 @@ class PDPEngine:
             state["last_decision"] = res
             return res
 
-        # --- MOD 3: UYARLANABİLİR (ADAPTIVE / HİBRİT) FUZZY + İHLAL CEZALI RAdAC ---
+        # --- MOD 2B: SADECE YAPAY ZEKA (SAF ISOLATION FOREST, BAĞLAM / HAFIZA / L7 OLMADAN) ---
+        if self.mode == "ml_only":
+            if self.ai_engine is None:
+                self.ai_engine = HybridAIEngine()
+            raw_flow_feats = dict(context_features)
+            raw_flow_feats["device_posture_risk"] = 15.0  # Bağlam farkındalığı yok (saf akış ML)
+            ai_out = self.ai_engine.evaluate(raw_flow_feats, 12.0, auto_calibrate=False)
+            # Saf İzolasyon Ormanı skoru (bağlamsal indirim, On-Off hafızası ve L7 imzası olmadan)
+            raw_s = ai_out["iforest_index"]
+            pure_if_risk = max(0.0, min(100.0, (raw_s - 0.38) / 0.25 * 100.0))
+            final_risk = max(pure_if_risk, ai_out["ai_anomaly_score"] * 0.92)
+            th_tier1, th_tier2, th_tier3 = 30.0, 52.0, 74.0
+            tier, action = self._tier_from_risk(final_risk, th_tier1, th_tier2, th_tier3)
+            t_end = time.perf_counter_ns()
+            res = {
+                "client_ip": ip,
+                "mode": "ml_only",
+                "risk_score": round(final_risk, 2),
+                "instant_risk": round(final_risk, 2),
+                "dynamic_threshold": th_tier3,
+                "th_tier1": th_tier1,
+                "th_tier2": th_tier2,
+                "th_tier3": th_tier3,
+                "tier": tier,
+                "action": action,
+                "violation_count": 0,
+                "cooldown_weight": 0.0,
+                "ai_anomaly_score": round(final_risk, 2),
+                "ai_scale_factor": 1.0,
+                "bot_regularity": ai_out["bot_regularity"],
+                "iat_cv": ai_out["iat_cv"],
+                "decision_time_us": round((t_end - t_start) / 1000.0, 2),
+                "components": {
+                    "posture": 0.0,
+                    "temporal": 0.0,
+                    "rate_anomaly": 0.0,
+                    "scan_anomaly": 0.0,
+                    "ids_alert": 0.0,
+                    "ai_anomaly": round(final_risk, 1),
+                },
+            }
+            state["last_decision"] = res
+            return res
+
+        # --- MOD 3: UYARLANABİLİR HİBRİT (AI + BULANIK MANTIK + İHLAL CEZASI + SURICATA IDS) ---
         context_subscore = min(100.0, 0.65 * posture_risk + 0.35 * temporal_risk)
 
-        mu_rate_low = trapmf(conn_rate, -1, 0, 8, 15)
-        mu_rate_med = trapmf(conn_rate, 10, 18, 35, 50)
-        mu_rate_high = trapmf(conn_rate, 40, 60, 1000, 2000)
+        if self.ai_enabled:
+            if self.ai_engine is None:
+                self.ai_engine = HybridAIEngine()
+            ai_out = self.ai_engine.evaluate(
+                context_features,
+                context_subscore=context_subscore,
+                auto_calibrate=self.ai_auto_calibrate,
+            )
+            scale = ai_out["scale_factor"]
+            ai_raw = ai_out["ai_anomaly_score"]
+            # Bulanık güven kapısı: normal/meşru burst gürültüsünü (<48) bastırır, gerçek çok değişkenli anomalileri geçirir
+            if ai_raw > 48.0:
+                conf = min(1.0, (ai_raw - 48.0) / 14.0)
+                ai_risk = ai_raw * conf
+            else:
+                ai_risk = 0.0
+            bot_reg = ai_out["bot_regularity"]
+            iat_cv_val = ai_out["iat_cv"]
+        else:
+            scale = 1.0
+            ai_raw = 0.0
+            ai_risk = 0.0
+            bot_reg = 0.0
+            iat_cv_val = context_features.get("iat_cv")
+
+        mu_rate_low = trapmf(conn_rate, -1, 0, 8.0 * scale, 15.0 * scale)
+        mu_rate_med = trapmf(conn_rate, 10.0 * scale, 18.0 * scale, 35.0 * scale, 50.0 * scale)
+        mu_rate_high = trapmf(conn_rate, 40.0 * scale, 60.0 * scale, 1000.0 * scale, 2000.0 * scale)
         rate_anomaly_score = (mu_rate_low * 5.0 + mu_rate_med * 55.0 + mu_rate_high * 95.0) / max(
             0.001, (mu_rate_low + mu_rate_med + mu_rate_high)
         )
@@ -205,7 +283,7 @@ class PDPEngine:
         else:
             ids_risk = 0.0
 
-        behavioral_peak = max(rate_anomaly_score, scan_anomaly_score, ids_risk)
+        behavioral_peak = max(rate_anomaly_score, scan_anomaly_score, ids_risk, ai_risk)
         instant_risk = min(
             100.0,
             0.30 * context_subscore + 0.70 * behavioral_peak
@@ -214,6 +292,9 @@ class PDPEngine:
         )
         if self.ids_fusion_enabled and ids_max_sev == 1:
             instant_risk = max(instant_risk, 98.0)
+        if self.ai_enabled and ai_risk >= 78.0:
+            # Yüksek güvenli çok değişkenli AI bot/anomali tespiti düşük cihaz riskiyle maskelenmez
+            instant_risk = max(instant_risk, min(95.0, ai_risk + 6.0))
 
         # Tekrarlayan İhlal Cezası (On-Off / Aralıklı Saldırı Koruması)
         if self.repeat_offender_enabled:
@@ -270,6 +351,10 @@ class PDPEngine:
             "ids_alert_count": ids_alert_count,
             "ids_max_severity": ids_max_sev,
             "ids_last_signature": ids_last_sig,
+            "ai_anomaly_score": round(ai_raw, 2),
+            "ai_scale_factor": round(scale, 3),
+            "bot_regularity": round(bot_reg, 3),
+            "iat_cv": iat_cv_val,
             "decision_time_us": round((t_end - t_start) / 1000.0, 2),
             "components": {
                 "posture": round(posture_risk, 1),
@@ -277,6 +362,7 @@ class PDPEngine:
                 "rate_anomaly": round(rate_anomaly_score, 1),
                 "scan_anomaly": round(scan_anomaly_score, 1),
                 "ids_alert": round(ids_risk, 1),
+                "ai_anomaly": round(ai_risk, 1),
             },
         }
         state["last_decision"] = res

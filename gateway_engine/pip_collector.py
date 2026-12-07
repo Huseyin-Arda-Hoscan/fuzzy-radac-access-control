@@ -7,6 +7,7 @@ iptables sayaçları + context_state.json) toplar.
 """
 from collections import deque
 import json
+import math
 import os
 import subprocess
 import threading
@@ -208,10 +209,22 @@ class PIPCollector:
                     continue
                 ent = stats.setdefault(
                     src_ip,
-                    {"ports": set(), "syn_unanswered": 0, "total_conns": 0, "recent_conns": 0, "sensitive_targeted": False},
+                    {
+                        "ports": set(),
+                        "port_counts": {},
+                        "ts_list": [],
+                        "syn_unanswered": 0,
+                        "total_conns": 0,
+                        "recent_conns": 0,
+                        "sensitive_targeted": False,
+                        "iat_cv": None,
+                        "port_entropy": 0.0,
+                    },
                 )
                 for ts, p, is_syn in dq:
                     ent["total_conns"] += 1
+                    ent["ts_list"].append(ts)
+                    ent["port_counts"][p] = ent["port_counts"].get(p, 0) + 1
                     if ts >= rate_cutoff:
                         ent["recent_conns"] += 1
                     if is_syn:
@@ -219,6 +232,25 @@ class PIPCollector:
                     ent["ports"].add(p)
                     if p in (8080, 22, 9000):
                         ent["sensitive_targeted"] = True
+
+                # Shannon hedef port entropisi ve gürbüz gelişler-arası değişim katsayısı (Robust IAT CV)
+                n_tot = ent["total_conns"]
+                if n_tot > 0 and len(ent["port_counts"]) > 1:
+                    ent["port_entropy"] = round(
+                        -sum((c / n_tot) * math.log2(c / n_tot) for c in ent["port_counts"].values() if c > 0),
+                        3,
+                    )
+                ts_l = ent["ts_list"]
+                if len(ts_l) >= 6:
+                    # Alt-milisaniye RST/yeniden iletim çiftlerini dışlayarak gerçek istekler-arası aralığı ölç
+                    raw_deltas = [ts_l[i] - ts_l[i - 1] for i in range(1, len(ts_l)) if (ts_l[i] - ts_l[i - 1]) >= 0.008]
+                    deltas = sorted(raw_deltas)
+                    m_d = len(deltas)
+                    if m_d >= 5:
+                        q25 = deltas[int(0.25 * (m_d - 1))]
+                        med = deltas[int(0.50 * (m_d - 1))]
+                        q75 = deltas[int(0.75 * (m_d - 1))]
+                        ent["iat_cv"] = round((q75 - q25) / (1.349 * max(0.005, med)), 3)
 
         # Eğer dinleyici yoksa veya mevcut yerleşik akışlar varsa conntrack -L'i de birleştir
         if not self._listener_proc:
@@ -322,12 +354,24 @@ class PIPCollector:
                 "simulated_syn_override": ctx.get("simulated_syn_override") if ip == self.client_ip else None,
                 "simulated_ids_severity_override": ctx.get("simulated_ids_severity_override") if ip == self.client_ip else None,
                 "simulated_ids_alerts_override": ctx.get("simulated_ids_alerts_override") if ip == self.client_ip else None,
+                "simulated_iat_cv_override": ctx.get("simulated_iat_cv_override") if ip == self.client_ip else None,
             }
             per_client = ctx.get("clients", {}).get(ip)
             if isinstance(per_client, dict):
                 ip_ctx.update(per_client)
 
-            st = ct_stats.get(ip, {"ports": set(), "syn_unanswered": 0, "total_conns": 0, "recent_conns": 0, "sensitive_targeted": False})
+            st = ct_stats.get(
+                ip,
+                {
+                    "ports": set(),
+                    "syn_unanswered": 0,
+                    "total_conns": 0,
+                    "recent_conns": 0,
+                    "sensitive_targeted": False,
+                    "iat_cv": None,
+                    "port_entropy": 0.0,
+                },
+            )
             ids_st = ids_stats.get(ip, {"count": 0, "max_severity": 0, "last_signature": ""})
             unique_ports = len(st["ports"])
             syn_unanswered = st["syn_unanswered"]
@@ -381,6 +425,12 @@ class PIPCollector:
                 "syn_unanswered": syn_cnt,
                 "raw_pkt_rate": round(ip_pkt_rate, 2),
                 "active_conntrack_flows": total_conns,
+                "iat_cv": (
+                    float(ip_ctx["simulated_iat_cv_override"])
+                    if ip_ctx.get("simulated_iat_cv_override") is not None
+                    else st.get("iat_cv")
+                ),
+                "port_entropy": float(st.get("port_entropy") or 0.0),
                 "ids_alert_count": ids_cnt,
                 "ids_max_severity": ids_sev,
                 "ids_last_signature": ids_st["last_signature"],

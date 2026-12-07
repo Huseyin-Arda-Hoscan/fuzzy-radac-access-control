@@ -66,6 +66,12 @@ TEST_CATALOG = [
         "name": "Test 6: Suricata IDS/IPS Füzyonu & Döngü Gecikmesi Analizi",
         "desc": "Sadece Fuzzy, Senkron Inline NFQUEUE IPS ve Asenkron Suricata IDS + Fuzzy RAdAC yaklaşımlarını L7 yakalama ve döngü ms açısından kıyaslar.",
     },
+    {
+        "id": 7,
+        "key": "ai_hybrid_evaluation",
+        "name": "Test 7: Yapay Zeka (Isolation Forest + Oto-Kalibrasyon) Hibrit Analizi",
+        "desc": "Kural sınırı altındaki gizli bot (Credential Stuffing) saldırısı ve yüksek sunucu yükünde Kural-Fuzzy, Saf ML ve Hibrit AI+Fuzzy+IDS modellerini kıyaslar.",
+    },
 ]
 
 
@@ -377,6 +383,7 @@ class VMBridge:
 
         log("[VM] Güncel motor ve prob betikleri VMs içine senkronize ediliyor (/opt/radac)...")
         self.sync_code_to_vm("gateway", [
+            "gateway_engine/ai_engine.py",
             "gateway_engine/pip_collector.py",
             "gateway_engine/pdp_engine.py",
             "gateway_engine/pep_enforcer.py",
@@ -470,6 +477,8 @@ class LocalBackend:
             repeat_offender_enabled=True,
             dynamic_threshold_enabled=True,
             ids_fusion_enabled=True,
+            ai_enabled=True,
+            ai_auto_calibrate=True,
         )
         self.manual_rules = {}
         self.contexts = {
@@ -482,6 +491,7 @@ class LocalBackend:
                 "simulated_syn_override": 0,
                 "simulated_ids_severity_override": 0,
                 "simulated_ids_alerts_override": 0,
+                "simulated_iat_cv_override": None,
             }
         }
         self.latest_decisions = {}
@@ -504,6 +514,8 @@ class LocalBackend:
                     "ids_max_severity": int(ctx.get("simulated_ids_severity_override") or 0),
                     "ids_alert_count": int(ctx.get("simulated_ids_alerts_override") or 0),
                     "ids_last_signature": "RADAC-IDS L7 Signature" if ctx.get("simulated_ids_severity_override") else "",
+                    "simulated_iat_cv_override": ctx.get("simulated_iat_cv_override"),
+                    "iat_cv": ctx.get("simulated_iat_cv_override"),
                 }
             self.latest_decisions = self.pdp.evaluate_all(feats)
 
@@ -544,6 +556,9 @@ class LocalBackend:
                 "repeat_offender_enabled": self.pdp.repeat_offender_enabled,
                 "dynamic_threshold_enabled": self.pdp.dynamic_threshold_enabled,
                 "ids_fusion_enabled": self.pdp.ids_fusion_enabled,
+                "ai_enabled": self.pdp.ai_enabled,
+                "ai_auto_calibrate": self.pdp.ai_auto_calibrate,
+                "ai_scale_factor": round(self.pdp.ai_engine.calibrator.scale_factor, 3),
                 "ids_eve_active": True,
                 "interval": 0.5,
                 "last_enforce_ms": 0.42,
@@ -566,17 +581,22 @@ class LocalBackend:
                     self.pdp.dynamic_threshold_enabled = bool(payload["dynamic_threshold_enabled"])
                 if "ids_fusion_enabled" in payload:
                     self.pdp.ids_fusion_enabled = bool(payload["ids_fusion_enabled"])
+                if "ai_enabled" in payload:
+                    self.pdp.ai_enabled = bool(payload["ai_enabled"])
+                if "ai_auto_calibrate" in payload:
+                    self.pdp.ai_auto_calibrate = bool(payload["ai_auto_calibrate"])
                 if payload.get("reset_states"):
                     self.pdp.reset_ip_state()
                     for c in self.contexts.values():
                         c["simulated_ids_severity_override"] = 0
                         c["simulated_ids_alerts_override"] = 0
+                        c["simulated_iat_cv_override"] = None
             elif path == "/context/update":
                 ip = payload.get("client_ip") or "192.168.50.10"
                 ent = self.contexts.setdefault(ip, {
                     "device_posture_risk": 10.0, "off_hours": False, "resource_sensitivity": 25.0,
                     "simulated_conn_rate_override": 2.0, "simulated_unique_ports_override": 1, "simulated_syn_override": 0,
-                    "simulated_ids_severity_override": 0, "simulated_ids_alerts_override": 0,
+                    "simulated_ids_severity_override": 0, "simulated_ids_alerts_override": 0, "simulated_iat_cv_override": None,
                 })
                 for k in ent.keys():
                     if k in payload:
@@ -647,6 +667,25 @@ class LocalBackend:
             if tier == "TIER_3_QUARANTINE" or port in blocked_ports:
                 return {"ok": False, "latency_ms": 0.0, "bytes": 0}
             return {"ok": True, "latency_ms": 15.2, "bytes": 128}
+        if cmd == "evasive-bot":
+            count = 14
+            for i, a in enumerate(args):
+                if a == "--count" and i + 1 < len(args):
+                    count = int(args[i + 1])
+            ent = self.contexts.setdefault(ip, {})
+            ent["simulated_conn_rate_override"] = 10.5
+            ent["simulated_unique_ports_override"] = 2
+            ent["simulated_syn_override"] = 2
+            ent["simulated_iat_cv_override"] = 0.045
+            self._step()
+            tier = self._effective_tier(ip)
+            if tier == "TIER_3_QUARANTINE":
+                reached = 0
+            elif tier == "TIER_2_RESTRICT":
+                reached = max(1, count // 3)
+            else:
+                reached = int(count * 0.85)
+            return {"attempted": count, "reached": reached, "blocked": count - reached, "avg_latency_ms": 14.5}
         if cmd == "scan":
             ports_str = "80,8080"
             for i, a in enumerate(args):
@@ -1264,6 +1303,171 @@ class TestLabRunner:
             "png_path": png_path, "rows": rows,
         }
 
+    def run_test_7(self, log_cb, stop_event) -> dict:
+        log_cb("=== TEST 7: Yapay Zeka (Isolation Forest + Çevrimiçi Kalibrasyon) Hibrit Analizi ===")
+        ip = "192.168.50.10"
+        self.backend.client_probe(["ensure-ip", "--ip", ip])
+        rows = []
+
+        variants = [
+            ("1_Kural_Fuzzy", {"mode": "adaptive", "ai_enabled": False, "ids_fusion_enabled": True, "repeat_offender_enabled": True, "dynamic_threshold_enabled": True}),
+            ("2_Sadece_ML", {"mode": "ml_only", "ai_enabled": True, "ids_fusion_enabled": False, "repeat_offender_enabled": False, "dynamic_threshold_enabled": False}),
+            ("3_Hibrit_AI_Fuzzy_IDS", {"mode": "adaptive", "ai_enabled": True, "ai_auto_calibrate": True, "ids_fusion_enabled": True, "repeat_offender_enabled": True, "dynamic_threshold_enabled": True}),
+        ]
+
+        summary_stats = {}
+        for v_name, cfg in variants:
+            if stop_event and stop_event.is_set():
+                return {"stopped": True, "rows": rows}
+            log_cb(f"[Bölüm A - Gizli Bot Testi] {v_name} değerlendiriliyor...")
+            self.backend.gw_post("/firewall/flush", {})
+            self.backend.gw_post("/context/update", {
+                "client_ip": ip, "device_posture_risk": 25.0, "off_hours": False, "resource_sensitivity": 75.0,
+                "simulated_conn_rate_override": None, "simulated_unique_ports_override": None,
+                "simulated_syn_override": None, "simulated_ids_severity_override": None,
+                "simulated_ids_alerts_override": None, "simulated_iat_cv_override": None,
+            })
+            self.backend.gw_post("/config", {**cfg, "reset_states": True})
+            self.backend.client_probe(["http", "--ip", ip, "--port", "80"])
+            time.sleep(0.35)
+
+            tot_att = 0
+            tot_blk = 0
+            pdp_times = []
+            for wave in range(1, 5):
+                if stop_event and stop_event.is_set():
+                    return {"stopped": True, "rows": rows}
+                pr = self.backend.client_probe(["evasive-bot", "--ip", ip, "--count", "12", "--interval", "0.08"])
+                time.sleep(0.55)
+                st = self.backend.gw_get("/status")
+                dec = st["ips"].get(ip, {})
+                feat = st["features"].get(ip, {})
+                tot_att += int(pr.get("attempted", 12))
+                tot_blk += int(pr.get("blocked", 0))
+                pdp_times.append(float(dec.get("decision_time_us", 20.0)))
+                rows.append({
+                    "phase": "Evasive_Bot",
+                    "variant": v_name,
+                    "step": wave,
+                    "risk_score": dec.get("risk_score", 0.0),
+                    "ai_score": dec.get("ai_anomaly_score", 0.0),
+                    "threshold": dec.get("dynamic_threshold", 80.0),
+                    "scale_factor": dec.get("ai_scale_factor", 1.0),
+                    "iat_cv": feat.get("iat_cv") if feat.get("iat_cv") is not None else dec.get("iat_cv", 0.55),
+                    "blocked_pct": round(100.0 * tot_blk / max(1, tot_att), 1),
+                    "pdp_us": dec.get("decision_time_us", 0.0),
+                    "tier": dec.get("tier", "TIER_0_ALLOW"),
+                })
+                log_cb(
+                    f"  [{v_name}] Dalga {wave}/4 | Risk={dec.get('risk_score')} AI={dec.get('ai_anomaly_score')} "
+                    f"IAT_CV={rows[-1]['iat_cv']} Kademe={dec.get('tier')} Engel=%{rows[-1]['blocked_pct']}"
+                )
+            summary_stats[v_name] = {
+                "blocked_pct": round(100.0 * tot_blk / max(1, tot_att), 1),
+                "max_risk": max(r["risk_score"] for r in rows if r["variant"] == v_name and r["phase"] == "Evasive_Bot"),
+                "mean_pdp_us": round(sum(pdp_times) / max(1, len(pdp_times)), 2),
+                "final_tier": rows[-1]["tier"],
+            }
+
+        # Bölüm B: Değişken / Yüksek Meşru Sunucu Yükü Altında Çevrimiçi Otomatik Kalibrasyon
+        log_cb("[Bölüm B - Çevrimiçi Otomatik Eşik Kalibrasyonu] Yüksek meşru sunucu yükü (46 conn/sn) sınanıyor...")
+        cal_summary = {}
+        for c_name, ai_en in [("Sabit_Kural_Fuzzy", False), ("Oto_Kalibre_Hibrit_AI", True)]:
+            self.backend.gw_post("/firewall/flush", {})
+            self.backend.gw_post("/config", {
+                "mode": "adaptive", "ai_enabled": ai_en, "ai_auto_calibrate": ai_en,
+                "repeat_offender_enabled": True, "dynamic_threshold_enabled": True, "reset_states": True,
+            })
+            fp_steps = 0
+            for step in range(1, 9):
+                self.backend.gw_post("/context/update", {
+                    "client_ip": ip, "device_posture_risk": 15.0, "off_hours": False, "resource_sensitivity": 70.0,
+                    "simulated_conn_rate_override": 46.0, "simulated_unique_ports_override": 1,
+                    "simulated_syn_override": 0, "simulated_iat_cv_override": 0.52,
+                })
+                st = self.backend.gw_get("/status")
+                dec = st["ips"].get(ip, {})
+                if dec.get("tier") in ("TIER_2_RESTRICT", "TIER_3_QUARANTINE"):
+                    fp_steps += 1
+                rows.append({
+                    "phase": "Auto_Calibration",
+                    "variant": c_name,
+                    "step": step,
+                    "risk_score": dec.get("risk_score", 0.0),
+                    "ai_score": dec.get("ai_anomaly_score", 0.0),
+                    "threshold": dec.get("dynamic_threshold", 74.0),
+                    "scale_factor": dec.get("ai_scale_factor", 1.0),
+                    "iat_cv": 0.52,
+                    "blocked_pct": round(100.0 * fp_steps / step, 1),
+                    "pdp_us": dec.get("decision_time_us", 0.0),
+                    "tier": dec.get("tier", "TIER_0_ALLOW"),
+                })
+            cal_summary[c_name] = {
+                "final_risk": rows[-1]["risk_score"],
+                "final_scale": rows[-1]["scale_factor"],
+                "final_tier": rows[-1]["tier"],
+                "fp_pct": round(100.0 * fp_steps / 8.0, 1),
+            }
+            log_cb(
+                f"  [{c_name}] Son Risk={rows[-1]['risk_score']} | Ölçek(κ)={rows[-1]['scale_factor']} | "
+                f"Kademe={rows[-1]['tier']} | Yanlış Kısıtlama=%{cal_summary[c_name]['fp_pct']}"
+            )
+
+        # Temiz duruma geri döndür
+        self.backend.gw_post("/context/update", {
+            "client_ip": ip, "device_posture_risk": 10.0, "off_hours": False, "resource_sensitivity": 25.0,
+            "simulated_conn_rate_override": None, "simulated_unique_ports_override": None,
+            "simulated_syn_override": None, "simulated_iat_cv_override": None,
+        })
+        self.backend.gw_post("/firewall/flush", {})
+
+        _save_csv(
+            "test7_ai_hybrid_evaluation.csv",
+            ["phase", "variant", "step", "risk_score", "ai_score", "threshold", "scale_factor", "iat_cv", "blocked_pct", "pdp_us", "tier"],
+            rows,
+        )
+
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(9.8, 4.2))
+        v_labels = ["Kural Tabanlı\nFuzzy RAdAC", "Sadece ML\n(Isolation Forest)", "Geliştirilen Hibrit\n(AI+Fuzzy+IDS)"]
+        v_keys = ["1_Kural_Fuzzy", "2_Sadece_ML", "3_Hibrit_AI_Fuzzy_IDS"]
+        blk_vals = [summary_stats[k]["blocked_pct"] for k in v_keys]
+        bars = ax1.bar(v_labels, blk_vals, color=["#64748B", "#D97706", "#0D9488"], width=0.52)
+        for b, val in zip(bars, blk_vals):
+            ax1.text(b.get_x() + b.get_width() / 2, val + 2.0, f"%{val:.1f}", ha="center", fontsize=9, fontweight="bold")
+        ax1.set_ylim(0, 115)
+        ax1.set_ylabel("Gizli Bot İsteği Engelleme (%)")
+        ax1.set_title("Bölüm A: Eşik-Altı Gizli Bot Yakalama (%)", fontweight="bold")
+        ax1.grid(axis="y", linestyle=":", alpha=0.6)
+
+        r_static_cal = [r for r in rows if r["phase"] == "Auto_Calibration" and r["variant"] == "Sabit_Kural_Fuzzy"]
+        r_auto_cal = [r for r in rows if r["phase"] == "Auto_Calibration" and r["variant"] == "Oto_Kalibre_Hibrit_AI"]
+        ax2.plot([r["step"] for r in r_static_cal], [r["risk_score"] for r in r_static_cal], "s--", color="#DC2626", linewidth=2.0, label="Sabit Eşikli Fuzzy (Yanlış Alarm)")
+        ax2.plot([r["step"] for r in r_auto_cal], [r["risk_score"] for r in r_auto_cal], "o-", color="#0D9488", linewidth=2.3, label=f"Oto-Kalibre AI+Fuzzy (κ={cal_summary['Oto_Kalibre_Hibrit_AI']['final_scale']})")
+        ax2.axhline(54.0, color="#1E293B", linestyle=":", linewidth=1.5, label="TIER_2 Kısıtlama Eşiği")
+        ax2.set_ylim(0, 102)
+        ax2.set_xlabel("Gözlem Adımı (46 conn/sn Meşru Sunucu Yükü)")
+        ax2.set_ylabel("Risk Skoru")
+        ax2.set_title("Bölüm B: Çevrimiçi Eşik Kalibrasyonu (FPR Önleme)", fontweight="bold", fontsize=10.2)
+        ax2.grid(True, linestyle=":", alpha=0.6)
+        ax2.legend(fontsize=8, loc="upper right")
+
+        plt.suptitle("Test 7: Hafif Yapay Zeka (Isolation Forest + Çevrimiçi Kalibrasyon) Hibrit Değerlendirmesi", fontweight="bold", fontsize=11)
+        plt.tight_layout()
+        png_path = os.path.join(RESULTS_DIR, "test7_ai_hybrid_evaluation.png")
+        plt.savefig(png_path, dpi=220, bbox_inches="tight")
+        plt.close()
+
+        return {
+            "title": TEST_CATALOG[6]["name"],
+            "summary": [
+                f"Gizli Bot Engelleme — Kural Fuzzy: %{summary_stats['1_Kural_Fuzzy']['blocked_pct']} | Hibrit AI+Fuzzy: %{summary_stats['3_Hibrit_AI_Fuzzy_IDS']['blocked_pct']} ({summary_stats['3_Hibrit_AI_Fuzzy_IDS']['final_tier']})",
+                f"Yoğun Sunucu Yükü Yanlış Kısıtlama — Sabit Fuzzy: %{cal_summary['Sabit_Kural_Fuzzy']['fp_pct']} -> Oto-Kalibre AI: %{cal_summary['Oto_Kalibre_Hibrit_AI']['fp_pct']} (κ={cal_summary['Oto_Kalibre_Hibrit_AI']['final_scale']})",
+                f"Ortalama Hibrit AI+Fuzzy PDP Karar Süresi: {summary_stats['3_Hibrit_AI_Fuzzy_IDS']['mean_pdp_us']} µs",
+            ],
+            "png_path": png_path,
+            "rows": rows,
+        }
+
     def run_test(self, test_id: int, log_cb, stop_event) -> dict:
         runners = {
             1: self.run_test_1,
@@ -1272,6 +1476,7 @@ class TestLabRunner:
             4: self.run_test_4,
             5: self.run_test_5,
             6: self.run_test_6,
+            7: self.run_test_7,
         }
         fn = runners.get(int(test_id))
         if not fn:
