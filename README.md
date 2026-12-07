@@ -24,7 +24,7 @@
 ### İçindekiler
 1. [Proje Özeti ve Çözdüğü Sorun](#tr-ozet)
 2. [Yapay Zeka (İkili AI + Çevrimiçi Kalibrasyon) Entegrasyonu](#tr-ai)
-3. [Nasıl İndirilir ve Çalıştırılır? (2 Çalışma Modu)](#tr-kurulum)
+3. [Nasıl İndirilir ve Çalıştırılır? (3 Çalışma Modu)](#tr-kurulum)
 4. [Program İle Neler Yapabilirsiniz? (Özellik Rehberi)](#tr-kullanim)
 5. [Sistem Mimarisi ve 4 Kademeli Yaptırım Modeli](#tr-mimari)
 6. [Klasör ve Dosya Yapısı](#tr-klasor)
@@ -65,7 +65,7 @@ Bu proje, denetim derinliği ile ağ hızını Linux çekirdeğinde tek çatı a
 
 <a id="tr-kurulum"></a>
 
-### 3. Nasıl İndirilir ve Çalıştırılır? (2 Çalışma Modu)
+### 3. Nasıl İndirilir ve Çalıştırılır? (3 Çalışma Modu)
 
 #### Adım 1 — Depoyu İndirin ve Python Bağımlılıklarını Kurun
 
@@ -199,18 +199,22 @@ flowchart LR
 
 ### 7. Deneysel Sonuçlar Özeti
 
-#### A) Canlı 3-VM Linux Çekirdeği Ölçümleri (Test 1–7)
-- **Test 6 — Asenkron Suricata L7 IDS ([`test6_ids_ips_hybrid.csv`](results/test6_ids_ips_hybrid.csv)):** Inline `NFQUEUE` IPS `7,01 ms` HTTP RTT ve `16,44 ms` döngü yaratırken, **Asenkron Suricata IDS + Fuzzy** yalnızca **`3,76 ms` HTTP RTT**, **`13,23 ms` döngü** ve **`44,7 MB` RAM** ile `%75,0` Katman-7 engelleme (`TIER_3_QUARANTINE`) sağlamıştır.
-- **Test 7 — Canlı Gizli Bot & Çevrimiçi Kalibrasyon ([`test7_ai_hybrid_evaluation.csv`](results/test7_ai_hybrid_evaluation.csv)):**
-  - Eşik-altı gizli bot (*credential stuffing*) engelleme: Kural-Fuzzy **`%50,0`** → Geliştirilen Hibrit AI+Fuzzy+IDS **`%89,6` (`TIER_3_QUARANTINE`)**.
-  - Yoğun meşru sunucu yükü (`46 bağlantı/sn`) yanlış kısıtlama oranı: Sabit Kural Fuzzy **`%100,0`** → Çevrimiçi Kalibrasyonlu Hibrit AI **`%0,0`** ($\kappa: 1{,}0 \to 3{,}6$).
-- **Gateway VM (`1 vCPU`, `705 MB RAM`) Gecikme & Ölçeklenebilirlik ([`article_ai_scalability.csv`](results/article_ai_scalability.csv)):** Tek-IP Hibrit AI+Fuzzy+IDS karar süresi **`149,92 µs` (`0,15 ms`)** — derin öğrenme tabanlı SDN çalışmalarına (*Alayed vd., 2026: `83 ms`*) kıyasla **~550 kat daha hızlı**. `100` eşzamanlı IP altında tam `PIP+AI-PDP` döngüsü **`46,59 ms`**, bellek tüketimi yalnızca **`11,78 MB`**.
+#### A) Canlı 3-VM Linux Çekirdeği Ölçümleri (Test 1–7 & Ölçeklenebilirlik)
+
+| Deney / Senaryo | Öne Çıkan Nicel Bulgular | Çıktı Dosyası |
+| :--- | :--- | :--- |
+| **Test 1–3 (Port Tarama & On-Off)** | Sızdırılan port sayısı Statik ACL’ye göre **`15,0 → 2,0` (`-%86,7`)** azaldı; *On-Off* kapsama **`%60,0 → %90,0`**’a yükseldi. | `results/test1..3_*.csv` |
+| **Test 4 (Çoklu-IP `iperf3` İzolasyonu)** | Saldırgan `192.168.50.12` **`0,0 Mbps`**’e düşerken masum `192.168.50.11` **`~305,6 Mbps`** hızını kesintisiz korudu. | `results/test4_multi_ip_isolation.csv` |
+| **Test 6 (Asenkron Suricata L7 IDS)** | Inline `NFQUEUE` IPS **`7,01 ms`** HTTP RTT (`16,44 ms` döngü) üretirken, **Asenkron Suricata IDS + Fuzzy** **`3,76 ms`** HTTP RTT (`13,23 ms` döngü, `44,7 MB` RAM) ile **`%75,0`** L7 karantina sağladı. | [`test6_ids_ips_hybrid.csv`](results/test6_ids_ips_hybrid.csv) |
+| **Test 7 (Canlı Gizli Bot & Kalibrasyon)** | Gizli bot engelleme **`%50,0 → %89,6`** (`TIER_3_QUARANTINE`); yoğun meşru sunucu yükünde (`46 bağlantı/sn`) yanlış kısıtlama **`%100,0 → %0,0`** ($\kappa: 1{,}0 \to 3{,}6$). | [`test7_ai_hybrid_evaluation.csv`](results/test7_ai_hybrid_evaluation.csv) |
+| **Gateway VM (`1 vCPU`, `705 MB RAM`) Ölçeklenebilirlik** | Tek-IP Hibrit AI+Fuzzy+IDS karar süresi **`149,92 µs` (`0,15 ms`)** (*Alayed vd., 2026 `83 ms`*’ye göre **~550 kat hızlı**). `100` eşzamanlı IP’de tam `PIP+AI-PDP` döngüsü **`46,59 ms`**, bellek tüketimi **`11,78 MB` RSS**. | [`article_ai_scalability.csv`](results/article_ai_scalability.csv) |
 
 ![Test 7 AI Hybrid Evaluation](results/test7_ai_hybrid_evaluation.png)
 ![AI Benchmark & 100-IP Scalability](results/makale5_ai_hybrid_benchmark.png)
 
-#### B) 6 Bağımsız Gerçek GitHub Veri Seti Karşılaştırması (`>685.000` Akış, `N = 5` Tekrar, `30.000` Oturum — Sıfır Sızıntı)
-Sonuç dosyaları: [`github_6datasets_summary.csv`](results/github_6datasets_summary.csv) | [`github_6datasets_summary.json`](results/github_6datasets_summary.json)
+#### B) 6 Bağımsız Gerçek GitHub Veri Seti Karşılaştırması (`>685.000` Akış, `N = 5` Tekrar, `30.000` Oturum)
+> **Sıfır Veri Sızıntısı (*Zero-Leakage*) Protokolü:** Ezberlemeyi önlemek için tüm kimlik ve sıra sütunları (`Flow_ID`, `Src_IP`, `Dst_IP`, `Timestamp`, `Seq`, `id`) çıkarılmış; *UNSW-NB15* ve *NSL-KDD*’de resmi `Train`/`Test` ayrımı korunmuştur. 24 ağaçlı Random Forest akış başına ortalama **`0,76–2,33 µs`** sürede karar üretmektedir.  
+> Sonuç dosyaları: [`github_6datasets_summary.csv`](results/github_6datasets_summary.csv) | [`github_6datasets_multiseed_runs.csv`](results/github_6datasets_multiseed_runs.csv) | [`github_6datasets_summary.json`](results/github_6datasets_summary.json)
 
 | Mimari / Model | Makro Doğruluk (%) | Makro F1 (%) | Makro FPR (%) *(Düşük = İyi)* | Makro On-Off Koruma (%) |
 | :--- | :---: | :---: | :---: | :---: |
@@ -333,6 +337,18 @@ python experiments/multi_dataset_benchmark.py
 | **Test 7 — Live AI Bot & Calibration** | Covert bot blocking rises **`50.0% → 89.6%`** (`TIER_3`); shifted high-load false restriction drops **`100.0% → 0.0%`** ($\kappa: 1.0 \to 3.6$). |
 | **Gateway VM Latency & 100-IP Scale** | **`149.92 µs`** per-IP AI+Fuzzy PDP; **`46.59 ms`** full `PIP+AI-PDP` loop and **`11.78 MB`** RAM at **`100` concurrent IPs**. |
 | **6 Public GitHub Datasets (`30,000` Sessions, `N=5`, Zero Leakage)** | **Macro F1 `88.0%`** (vs. `47.3%` Fixed Fuzzy, `53.5%` Unsupervised IForest, `85.8%` Stateless RF), **Macro FPR `18.4%`**, **Macro `On-Off` `95.7%`** (vs. `42.9%` Stateless RF). |
+
+#### Macro-Averaged 6-Dataset Comparison (*CIC-IDS2017, CIC-WebAttacks, UNSW-NB15, NSL-KDD, IoTID20, 5G-NIDD*)
+> *Zero-leakage protocol: identifier/order columns (`Flow_ID`, `Src_IP`, `Dst_IP`, `Timestamp`, `Seq`, `id`) are removed; official train/test splits are preserved for UNSW-NB15 and NSL-KDD (`17` unseen zero-day attack subtypes in `KDDTest+`).*
+
+| Architecture | Macro Accuracy (%) | Macro F1 (%) | Macro FPR (%) *(Lower = Better)* | Macro On-Off Protection (%) |
+| :--- | :---: | :---: | :---: | :---: |
+| **1. Static ACL** | 50.0 | 0.0 | 0.0 | 0.0 |
+| **2. Bradatsch Additive (2024)** | 52.8 | 16.8 | 6.1 | 37.7 |
+| **3. Fixed-Threshold Fuzzy** | 45.4 | 47.3 | 72.6 | 81.9 |
+| **4. Unsupervised IForest + Fuzzy** | 63.1 | 53.5 | 21.0 | 76.4 |
+| **5. ML-Only (24-Tree RF)** | 85.1 | 85.8 | 22.1 | 42.9 |
+| **6. Proposed Hybrid (Dual-AI + Auto-Calibrated Fuzzy RAdAC)** | **87.5** | **88.0** | **18.4** | **95.7** |
 
 ---
 
